@@ -1,8 +1,12 @@
+<p align="center"><img src="docs/banner.svg" width="100%" alt="bloop maker: game music from code. no ai. just notes."></p>
+
 # Bloop Maker
 
 **Free procedural music composer for video games, streams, and indie projects. No AI. No copyright risk. Runs offline.**
 
 Generate original chiptune and game music in your browser using rule-based music theory algorithms. Every song is built from scratch by code — chord progressions, melody contour, motif repetition, harmonic rhythm, bass logic, and drum patterns. Nothing sampled, nothing copied, no machine learning involved.
+
+<p align="center"><img src="landing/media/shot1.png" width="900" alt="Bloop Maker's main window: song settings, keyboard shortcuts and the first channel's piano roll"></p>
 
 ---
 
