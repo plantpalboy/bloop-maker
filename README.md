@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/banner.svg" width="100%" alt="bloop maker: game music from code. no ai. just notes."></p>
+<p align="center"><img src="docs/banner.gif" width="100%" alt="bloop maker: game music from code. no ai. just notes. the name is spelled in notes on a piano roll, and a typed dog sings along"></p>
 
 # Bloop Maker
 
