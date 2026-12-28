@@ -1,5 +1,4 @@
 /* ===== Bloop Maker — Frutiger Aero Theme ===== */
-@import url('https://fonts.googleapis.com/css2?family=Fredoka+One&display=swap');
 
 :root {
   /* Aero glass surfaces */
@@ -41,7 +40,7 @@
   --c1: #FF3D9A; --c2: #1A9FFF; --c3: #22cc66; --c4: #FF8C00;
   --red: #be1c1c;
 
-  --font:       12px/1.4 'Segoe UI', Tahoma, Arial, sans-serif;
+  --font:       14px/1.45 'Nunito Variable', 'Segoe UI', Tahoma, Arial, sans-serif;
   --font-title: 'Fredoka One', 'Comic Sans MS', cursive;
   --radius:     12px;
 }
@@ -503,16 +502,23 @@ body::after {
   pointer-events:none; z-index:0;
 }
 
-/* ── Vector grid background canvas ──────────────────────── */
-#bg-canvas {
-  position: fixed;
-  top: 0; left: 0;
-  width: 100%; height: 100%;
-  z-index: 0;
-  pointer-events: none;
-  opacity: 0.10;
+/* Slowly turning grid behind everything. It only moves while music plays. */
+#bg-grid {
+  position: fixed; z-index: 0; pointer-events: none; opacity: 0.1;
+  left: calc(50vw - 75vmax); top: calc(50vh - 75vmax); width: 150vmax; height: 150vmax;
+  background:
+    repeating-linear-gradient(0deg, #1a8fff 0 1px, transparent 1px 52px),
+    repeating-linear-gradient(90deg, #e63030 0 1px, transparent 1px 52px);
+  transform: rotate(-3deg);
 }
-body.dark #bg-canvas { opacity: 0.25; }
+body.dark #bg-grid {
+  opacity: 0.25;
+  background:
+    repeating-linear-gradient(0deg, #00ffee 0 1px, transparent 1px 52px),
+    repeating-linear-gradient(90deg, #ff00cc 0 1px, transparent 1px 52px);
+}
+body:not(.playing) .title-letter,
+body:not(.playing) .ascii-side span { animation-play-state: paused; }
 body.dark .btn-chstep { background: linear-gradient(180deg, rgba(18,46,100,0.9) 0%, rgba(8,24,64,0.9) 100%); color: var(--txt); }
 body.dark .btn-chstep:hover { background: linear-gradient(180deg, rgba(30,60,130,0.9) 0%, rgba(16,40,90,0.9) 100%); }
 body.dark .ch-step-val { background: rgba(0,0,0,0.4); border-color: var(--b-card); }
@@ -672,7 +678,7 @@ body.dark input[type="checkbox"] {
 .win-song-subtitle {
   position: absolute;
   right: 14px;
-  font-size: 10px;
+  font-size:12px;
   font-family: var(--font);
   color: rgba(255,255,255,0.55);
   letter-spacing: 0.5px;
@@ -987,7 +993,7 @@ input[type="checkbox"]:checked::after {
   top: -9px; left: 14px;
   background: linear-gradient(90deg, rgba(0,99,177,0.85), rgba(0,160,192,0.80));
   padding: 1px 10px;
-  font: bold 11px var(--font-title);
+  font: bold 13px var(--font-title);
   color: #fff;
   border-radius: 20px;
   letter-spacing: 0.8px;
@@ -1106,7 +1112,7 @@ body.dark .ct-transport {
 .gen-row { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
 .gen-label {
   font-weight:bold; min-width:50px;
-  font-size:11px; text-transform:uppercase; letter-spacing:0.3px;
+  font-size:13px; text-transform:uppercase; letter-spacing:0.3px;
   color: var(--txt-dim);
 }
 .gen-select, .gen-input { flex: 1; min-width: 80px; }
@@ -1188,19 +1194,19 @@ body.dark .ct-transport {
   border-color: var(--acc);
 }
 .drop-zone.loaded { border-color: #22aa55; background: rgba(0,180,80,0.07); }
-.drop-icon  { font-size: 11px; font-weight:bold; display:block; margin-bottom:4px; color: var(--txt-dim); letter-spacing:1px; }
-.drop-label { font-weight:bold; font-size:11px; text-transform:uppercase; color: var(--txt-dim); }
-.drop-filename { margin-top:4px; font-size:11px; color: var(--acc); font-weight:bold; min-height:14px; }
+.drop-icon  { font-size:13px; font-weight:bold; display:block; margin-bottom:4px; color: var(--txt-dim); letter-spacing:1px; }
+.drop-label { font-weight:bold; font-size:13px; text-transform:uppercase; color: var(--txt-dim); }
+.drop-filename { margin-top:4px; font-size:13px; color: var(--acc); font-weight:bold; min-height:14px; }
 
 /* ── Scramble controls ───────────────────────────────────── */
 .scramble-row { display:flex; align-items:center; gap:8px; margin-bottom:7px; }
 .scramble-label {
-  font-weight:bold; font-size:11px; text-transform:uppercase;
+  font-weight:bold; font-size:13px; text-transform:uppercase;
   min-width:82px; letter-spacing:0.3px; color: var(--txt-dim);
 }
 .range-input { flex:1; }
-.scramble-val { font-weight:bold; font-size:11px; min-width:34px; text-align:right; color: var(--acc); }
-.scramble-check { display:flex; align-items:center; gap:5px; font-size:12px; cursor:pointer; }
+.scramble-val { font-weight:bold; font-size:13px; min-width:34px; text-align:right; color: var(--acc); }
+.scramble-check { display:flex; align-items:center; gap:5px; font-size:13px; cursor:pointer; }
 
 /* Progress bars */
 .progress-wrap {
@@ -1268,7 +1274,7 @@ body.dark .ct-transport {
 }
 .channel-canvas.editing { height:200px; cursor:crosshair; }
 
-.channel-note-count { font-size:10px; font-weight:bold; min-width:54px; text-align:right; color: var(--txt-dis); }
+.channel-note-count { font-size:12px; font-weight:bold; min-width:54px; text-align:right; color: var(--txt-dis); }
 
 .ch-controls { display:flex; align-items:stretch; gap:8px; position:relative; z-index:1; }
 /* ── Onboarding tour ─────────────────────────────────────── */
@@ -1291,15 +1297,15 @@ body.dark .ct-transport {
   border: 3px solid #222; border-radius: 14px;
   box-shadow: 0 8px 0 rgba(0,0,0,0.35);
   padding: 14px 16px;
-  font-family: Tahoma, Arial, sans-serif;
+  font-family: 'Nunito Variable', 'Segoe UI', sans-serif;
   transition: top .25s, left .25s;
 }
 .tour-title { font-weight: 900; font-size: 15px; margin-bottom: 6px; }
-.tour-body  { font-size: 12px; line-height: 1.5; margin-bottom: 12px; }
+.tour-body  { font-size:13px; line-height: 1.5; margin-bottom: 12px; }
 .tour-controls { display: flex; align-items: center; gap: 6px; }
-.tour-progress { font-size: 11px; font-weight: 700; opacity: 0.6; }
+.tour-progress { font-size:13px; font-weight: 700; opacity: 0.6; }
 .tour-controls button {
-  font-family: inherit; font-weight: 900; font-size: 12px; cursor: pointer;
+  font-family: inherit; font-weight: 900; font-size:13px; cursor: pointer;
   padding: 5px 12px; border: 2px solid #222; border-radius: 8px; background: #ffe46b;
 }
 .tour-controls .tour-skip { background: #eee; }
@@ -1314,7 +1320,7 @@ body.dark .ct-transport {
   background: var(--btn-hi2);
 }
 .shortcuts-title {
-  font: 700 10px Tahoma, sans-serif;
+  font: 700 12px 'Nunito Variable', 'Segoe UI', sans-serif;
   text-transform: uppercase;
   letter-spacing: 1px;
   opacity: 0.7;
@@ -1324,14 +1330,14 @@ body.dark .ct-transport {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 4px 12px;
-  font: 11px Tahoma, sans-serif;
+  font: 13px 'Nunito Variable', 'Segoe UI', sans-serif;
 }
 .shortcuts-grid kbd {
   display: inline-block;
   min-width: 14px;
   padding: 1px 5px;
   margin: 0 1px;
-  font: 700 10px "Courier New", monospace;
+  font: 700 12px "Courier New", monospace;
   text-align: center;
   background: var(--card);
   border: 1px solid var(--b-card);
@@ -1344,7 +1350,7 @@ body.dark .ct-transport {
 /* Small group labels that separate clusters of channel buttons so each
    group's purpose (Mix / Live / Song / Note tools / Pitch / Edit) is clear. */
 .ch-grp-lbl {
-  font: 700 8px Tahoma, sans-serif;
+  font: 700 12px 'Nunito Variable', 'Segoe UI', sans-serif;
   text-transform: uppercase;
   letter-spacing: 0.5px;
   color: var(--txt-dis, #888);
@@ -1380,7 +1386,7 @@ body.dark .ct-transport {
 }
 .btn-tr {
   width:20px; height:20px; padding:0;
-  font: bold 9px/1 'Segoe UI', Tahoma, sans-serif;
+  font: bold 12px/1 'Nunito Variable', 'Segoe UI', sans-serif;
   border:none; border-radius:0;
   box-shadow: none;
 }
@@ -1404,7 +1410,7 @@ body.dark .ct-transport {
   gap: 4px;
 }
 .ch-slider-lbl {
-  font: bold 8px 'Segoe UI', Tahoma, sans-serif;
+  font: bold 12px 'Nunito Variable', 'Segoe UI', sans-serif;
   text-transform: uppercase;
   letter-spacing: 0.3px;
   color: var(--txt-dis);
@@ -1419,7 +1425,7 @@ body.dark .ct-transport {
 .btn-chstep {
   width: 18px; height: 18px;
   padding: 0;
-  font: bold 11px 'Segoe UI', Tahoma, sans-serif;
+  font: bold 13px 'Nunito Variable', 'Segoe UI', sans-serif;
   line-height: 1;
   background: linear-gradient(180deg, var(--btn-hi1) 0%, var(--btn-lo1) 100%);
   border: 1px solid var(--b-btn);
@@ -1431,7 +1437,7 @@ body.dark .ct-transport {
 .btn-chstep:hover { background: linear-gradient(180deg, var(--btn-hi1) 0%, var(--btn-hi2) 100%); }
 .btn-chstep:active { background: linear-gradient(180deg, var(--btn-lo1) 0%, var(--btn-lo2) 100%); }
 .ch-step-val {
-  font: bold 9px 'Segoe UI', Tahoma, monospace;
+  font: bold 12px 'Segoe UI', Tahoma, monospace;
   min-width: 30px; text-align: center;
   color: var(--acc);
   background: var(--win);
@@ -1443,13 +1449,13 @@ body.dark .ct-transport {
 .ch-sparse-wrap { display:flex; align-items:center; gap:4px; flex:0 0 auto; width:130px; position:relative; z-index:2; }
 .ch-sparse-wrap .ch-slider-lbl { width: 38px; }
 .ch-sparse { flex:1; min-width:0; }
-.ch-sparse-val { font-size:9px; color:var(--txt-dis); min-width:28px; text-align:right; }
-.btn-gen-toggle { padding:2px 6px; font-size:9px; font-weight:bold; letter-spacing:0.5px; opacity:0.45; }
+.ch-sparse-val { font-size:12px; color:var(--txt-dis); min-width:28px; text-align:right; }
+.btn-gen-toggle { padding:2px 6px; font-size:12px; font-weight:bold; letter-spacing:0.5px; opacity:0.45; }
 .btn-gen-toggle.active { opacity:1; color: #22aa44; }
-.btn-lock { padding:2px 6px; font-size:9px; font-weight:bold; letter-spacing:0.5px; opacity:0.45; }
+.btn-lock { padding:2px 6px; font-size:12px; font-weight:bold; letter-spacing:0.5px; opacity:0.45; }
 .btn-lock.active { opacity:1; color: #e8a000; background: rgba(232,160,0,0.12); }
 .instrument-select { flex:1; min-width:100px; }
-.ch-style-select { min-width:72px; font-size:9px; padding:2px 4px; }
+.ch-style-select { min-width:72px; font-size:12px; padding:2px 4px; }
 
 /* ── SF2 card ────────────────────────────────────────────── */
 .sf2-drop-zone {
@@ -1474,7 +1480,7 @@ body.dark .ct-transport {
   border: 1px solid rgba(0,80,160,0.40);
   border-radius: var(--radius);
   box-shadow: 0 2px 8px rgba(0,100,190,0.22), inset 0 1px 0 rgba(255,255,255,0.25);
-  font: bold 12px var(--font-title);
+  font: bold 14px var(--font-title);
   cursor:pointer; color:#fff;
   text-shadow: 0 1px 2px rgba(0,0,0,0.22);
   transition: transform 0.10s;
@@ -1490,18 +1496,18 @@ body.dark .ct-transport {
 
 .pp-row { display:flex; align-items:center; gap:8px; margin-bottom:7px; }
 .pp-label {
-  font-weight:bold; font-size:11px; text-transform:uppercase;
+  font-weight:bold; font-size:13px; text-transform:uppercase;
   min-width:52px; letter-spacing:0.3px; color: var(--txt-dim);
 }
-.pp-val { font-weight:bold; font-size:11px; min-width:32px; text-align:right; color: var(--acc); }
-.pp-note { font:10px 'Segoe UI'; color: var(--txt-dis); margin-top:2px; }
+.pp-val { font-weight:bold; font-size:13px; min-width:32px; text-align:right; color: var(--acc); }
+.pp-note { font:12px 'Nunito Variable', 'Segoe UI', sans-serif; color: var(--txt-dis); margin-top:2px; }
 
 .btn-humanize {
   width:100%; margin-top:4px; padding:6px;
   background: linear-gradient(135deg, rgba(255,120,50,0.88), rgba(230,60,90,0.82));
   border: 1px solid rgba(200,60,40,0.38);
   border-radius: var(--radius);
-  font: bold 12px var(--font-title);
+  font: bold 14px var(--font-title);
   color:#fff; cursor:pointer;
   text-shadow: 0 1px 2px rgba(0,0,0,0.22);
   box-shadow: 0 2px 8px rgba(220,80,50,0.20), inset 0 1px 0 rgba(255,255,255,0.22);
@@ -1520,7 +1526,7 @@ body.dark .ct-transport {
 .btn-transport {
   width:38px; height:32px;
   border-radius: var(--radius);
-  font: bold 14px/1 'Segoe UI', Tahoma, sans-serif;
+  font: bold 14px/1 'Nunito Variable', 'Segoe UI', sans-serif;
   cursor:pointer;
   display:flex; align-items:center; justify-content:center;
   flex-shrink:0;
@@ -1575,7 +1581,7 @@ body.dark .ct-transport {
 .transport-meta { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 
 .bpm-control { display:flex; align-items:center; gap:5px; }
-.bpm-label { font: bold 11px 'Segoe UI'; text-transform:uppercase; color: var(--txt-dim); letter-spacing:0.3px; }
+.bpm-label { font: bold 13px 'Nunito Variable', 'Segoe UI', sans-serif; text-transform:uppercase; color: var(--txt-dim); letter-spacing:0.3px; }
 .bpm-input {
   width:66px;
   font: bold 14px var(--font-title) !important;
@@ -1589,7 +1595,7 @@ body.dark .ct-transport {
   border: 1px solid rgba(0,70,170,0.38);
   border-radius: var(--radius);
   box-shadow: 0 2px 8px rgba(0,80,190,0.20), inset 0 1px 0 rgba(255,255,255,0.25);
-  font: bold 12px var(--font-title);
+  font: bold 14px var(--font-title);
   cursor:pointer; color:#fff;
   text-shadow: 0 1px 2px rgba(0,0,0,0.22);
   transition: transform 0.10s;
@@ -1642,7 +1648,7 @@ body.dark .ct-transport {
   background: rgba(255,255,255,0.18);
   border: 1px solid rgba(255,255,255,0.28);
   border-radius: 4px;
-  color:#fff; font: bold 11px 'Segoe UI';
+  color:#fff; font: bold 13px 'Nunito Variable', 'Segoe UI', sans-serif;
   padding: 2px 10px; cursor:pointer;
 }
 .modal-close:hover { background:rgba(200,30,30,0.55); }
@@ -1663,14 +1669,14 @@ body.dark .ct-transport {
   border-left: 3px solid var(--acc);
   border-radius: 0 5px 5px 0;
   padding: 7px 12px; margin: 7px 0;
-  font-size:11px;
+  font-size:13px;
 }
 .modal-body .idea-list {
   list-style: none; padding:0; margin:6px 0;
 }
 .modal-body .idea-list li {
   padding: 3px 0 3px 16px;
-  font-size:11px; color: var(--txt-dim);
+  font-size:13px; color: var(--txt-dim);
   position:relative;
 }
 .modal-body .idea-list li::before {
@@ -1925,20 +1931,6 @@ input[type="range"]:active::-moz-range-thumb { transform: scale(1.35); }
   transform: scale(0.93);
 }
 
-/* ── 11. Cards — very subtle hover lift ──────────────────── */
-.card {
-  transition:
-    box-shadow 0.18s ease,
-    transform  0.18s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.card:hover {
-  box-shadow:
-    0 8px 28px rgba(0, 60, 180, 0.16),
-    0 2px 8px  rgba(0, 30, 120, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
-  transform: translateY(-1px);
-}
-
 /* ── 12. Toolbar buttons — tighter press feel ────────────── */
 .toolbar-btn {
   transition:
@@ -2038,7 +2030,7 @@ input[type="range"]:active::-moz-range-thumb { transform: scale(1.35); }
 
 /* ── Theme buttons ───────────────────────────────────────── */
 .btn-theme {
-  font: 11px/1 Tahoma, sans-serif;
+  font: 13px/1 'Nunito Variable', 'Segoe UI', sans-serif;
   padding: 3px 9px; border-radius: 5px; cursor: pointer;
   background: var(--btn-hi1); color: var(--txt); border: 1px solid var(--b-btn);
   opacity: 0.65; transition: opacity 0.15s;
@@ -2066,7 +2058,7 @@ input[type="range"]:active::-moz-range-thumb { transform: scale(1.35); }
 .ascii-side-left  { left: 2px; }
 .ascii-side-right { right: 2px; }
 .ascii-side span {
-  font: 10px/1.4 monospace; display: block; white-space: nowrap;
+  font: 12px/1.4 monospace; display: block; white-space: nowrap;
   writing-mode: horizontal-tb; transform-origin: center;
   animation: ascii-bob 4s ease-in-out infinite;
 }

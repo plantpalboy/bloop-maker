@@ -3,6 +3,8 @@ import { CHANNELS } from '../types';
 import { SF2Sampler } from '../sf2/SF2Sampler';
 
 const SCHEDULE_AHEAD_S = 0.5;
+// Browsers slow timers to about one tick a second in background tabs, so look further ahead there.
+const SCHEDULE_AHEAD_HIDDEN_S = 1.6;
 const TICK_INTERVAL_MS = 50;
 const NEAR_END_THRESHOLD_S = 4;
 
@@ -15,7 +17,8 @@ export class Scheduler {
   private noteScheduled: Set<string> = new Set();
   private channels: Record<ChannelId, ChannelState> = {} as Record<ChannelId, ChannelState>;
   private nearEndFired = false;
-  private beatScheduled: Set<number> = new Set();
+  private beatScheduled: Set<string> = new Set();
+  private pass = 0; // how many times the loop has wrapped, so each pass schedules its own notes
   bpm = 130;
 
   // Set before start() to enable swing (0 = off, 0.33 = max triplet swing)
@@ -45,6 +48,7 @@ export class Scheduler {
     this.noteScheduled.clear();
     this.beatScheduled.clear();
     this.nearEndFired = false;
+    this.pass = 0;
     this.timerID = window.setInterval(() => this.tick(), TICK_INTERVAL_MS);
     this.tick(); // schedule immediately so notes at time=0 aren't missed
   }
@@ -75,20 +79,37 @@ export class Scheduler {
 
   get isRunning(): boolean { return this.timerID !== null; }
 
-  private swingOffset(noteTime: number, chId: ChannelId): number {
-    if (this.swingAmount === 0 || chId === 'noise') return 0;
-    const beatDur = 60 / this.bpm;
+  /** How late the playback swing pushes a note. Shared with the WAV renderer. */
+  static swingOffset(noteTime: number, chId: ChannelId, bpm: number, amount: number): number {
+    if (amount === 0 || chId === 'noise') return 0;
+    const beatDur = 60 / bpm;
     const posInBeat = noteTime % beatDur;
     const half = beatDur * 0.5;
     // Off-beat 8th note: within 15% of the half-beat position
-    if (Math.abs(posInBeat - half) < half * 0.18) {
-      return this.swingAmount * beatDur;
-    }
-    return 0;
+    return Math.abs(posInBeat - half) < half * 0.18 ? amount * beatDur : 0;
   }
 
   private tick(): void {
-    const songTime = this.currentSongTime;
+    let songTime = this.currentSongTime;
+
+    if (songTime >= this.duration) {
+      if (!this.loop || this.duration <= 0) {
+        this.onTimeUpdate?.(this.duration);
+        this.stop(); this.onEnded?.(); return;
+      }
+      while (songTime >= this.duration) {
+        this.startContextTime += this.duration;
+        songTime -= this.duration;
+        this.pass++;
+      }
+      // The start of this pass was already scheduled before the wrap; only forget older passes.
+      for (const set of [this.noteScheduled, this.beatScheduled]) {
+        for (const key of set) if (parseInt(key, 10) < this.pass) set.delete(key);
+      }
+      this.nearEndFired = false;
+      this.onLoop?.();
+    }
+
     this.onTimeUpdate?.(songTime);
 
     if (!this.nearEndFired && this.duration - songTime < NEAR_END_THRESHOLD_S) {
@@ -96,37 +117,36 @@ export class Scheduler {
       this.onNearEnd?.();
     }
 
-    if (songTime >= this.duration) {
-      if (this.loop && this.duration > 0) {
-        this.startContextTime += this.duration;
-        this.noteScheduled.clear();
-        this.beatScheduled.clear();
-        this.nearEndFired = false;
-        this.onLoop?.();
-        this.tick();
-        return;
-      }
-      this.stop(); this.onEnded?.(); return;
+    const hidden = typeof document !== 'undefined' && document.hidden;
+    const scheduleUntil = songTime + (hidden ? SCHEDULE_AHEAD_HIDDEN_S : SCHEDULE_AHEAD_S);
+    this.scheduleWindow(songTime, scheduleUntil, 0);
+    // Reach over the loop point, so the first beat of the next pass is queued in time.
+    if (this.loop && this.duration > 0) {
+      for (let ahead = 1; scheduleUntil > ahead * this.duration; ahead++) this.scheduleWindow(songTime, scheduleUntil, ahead);
     }
+  }
 
-    const scheduleUntil = songTime + SCHEDULE_AHEAD_S;
+  private scheduleWindow(songTime: number, scheduleUntil: number, ahead: number): void {
+    const shift = ahead * this.duration;
+    const pass = this.pass + ahead;
+    const toContext = (t: number) => this.startContextTime + (t + shift - this.startSongTime);
+    const now = this.ctx.currentTime;
 
     for (const chId of CHANNELS) {
       const ch = this.channels[chId];
       if (!ch || ch.muted) continue;
 
+      // Notes are not guaranteed to be in time order (drums are not), so check them all.
       for (const note of ch.notes) {
-        const noteKey = `${chId}:${note.time.toFixed(4)}:${note.midi}`;
+        const at = note.time + shift;
+        if (at < songTime - 0.1 || at > scheduleUntil || note.time >= this.duration) continue;
+        const noteKey = `${pass}:${chId}:${note.time.toFixed(4)}:${note.midi}`;
         if (this.noteScheduled.has(noteKey)) continue;
-        if (note.time < songTime - 0.1) continue;
-        if (note.time > scheduleUntil) break;
+        this.noteScheduled.add(noteKey);
 
-        const swung = note.time + this.swingOffset(note.time, chId);
-        const playAt = this.startContextTime + (swung - this.startSongTime);
-        if (playAt >= this.ctx.currentTime - 0.01) {
-          this.sampler.playNote(ch.presetIndex, note.midi, note.velocity, playAt, note.duration, chId);
-          this.noteScheduled.add(noteKey);
-        }
+        const playAt = toContext(note.time + Scheduler.swingOffset(note.time, chId, this.bpm, this.swingAmount));
+        // Slightly late is better than missing.
+        this.sampler.playNote(ch.presetIndex, note.midi, note.velocity, Math.max(playAt, now), note.duration, chId);
       }
     }
 
@@ -134,15 +154,13 @@ export class Scheduler {
     // first beat of each 4/4 bar is accented.
     if (this.metronome) {
       const beatDur = 60 / this.bpm;
-      for (let b = Math.floor(songTime / beatDur); b * beatDur <= scheduleUntil; b++) {
+      for (let b = Math.max(0, Math.floor((songTime - shift) / beatDur)); b * beatDur + shift <= scheduleUntil; b++) {
         const beatSong = b * beatDur;
-        if (beatSong < songTime - 0.05 || beatSong >= this.duration) continue;
-        if (this.beatScheduled.has(b)) continue;
-        const playAt = this.startContextTime + (beatSong - this.startSongTime);
-        if (playAt >= this.ctx.currentTime - 0.01) {
-          Scheduler.click(this.ctx, playAt, b % 4 === 0);
-          this.beatScheduled.add(b);
-        }
+        if (beatSong >= this.duration - 0.001) break;
+        const key = `${pass}:${b}`;
+        if (beatSong + shift < songTime - 0.05 || this.beatScheduled.has(key)) continue;
+        this.beatScheduled.add(key);
+        Scheduler.click(this.ctx, Math.max(toContext(beatSong), now), b % 4 === 0);
       }
     }
   }

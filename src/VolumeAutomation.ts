@@ -47,6 +47,8 @@ export class VolumeAutomation {
     this.redrawAll();
   }
 
+  clear(id: ChannelId): void { this.lanes.set(id, []); this.draw(id); }
+
   serialize(): Record<string, Keypoint[]> {
     const out: Record<string, Keypoint[]> = {};
     for (const [id, pts] of this.lanes) if (pts.length) out[id] = pts;
@@ -169,6 +171,7 @@ export class VolumeAutomation {
     const canvas = this.canvases.get(id);
     if (!canvas) return;
     const ctx = canvas.getContext('2d')!;
+    if (canvas.clientWidth) { canvas.width = canvas.clientWidth; canvas.height = canvas.clientHeight; }
     const W = canvas.width, H = canvas.height;
     const pts = this.lanes.get(id)!;
 
@@ -176,7 +179,7 @@ export class VolumeAutomation {
 
     if (pts.length === 0) {
       // Flat line at 100% — always visible so user knows the lane is there
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.strokeStyle = 'rgba(29,120,214,0.45)';
       ctx.lineWidth = 1;
       ctx.setLineDash([4, 4]);
       ctx.beginPath(); ctx.moveTo(0, 1); ctx.lineTo(W, 1); ctx.stroke();
@@ -195,7 +198,7 @@ export class VolumeAutomation {
       ctx.lineTo(cp.x, cp.y);
     }
     ctx.lineTo(W, last.y);
-    ctx.strokeStyle = 'rgba(120,200,255,0.85)';
+    ctx.strokeStyle = 'rgba(29,120,214,0.9)';
     ctx.lineWidth = 1.5;
     ctx.setLineDash([]);
     ctx.stroke();
@@ -207,7 +210,7 @@ export class VolumeAutomation {
       ctx.arc(cp.x, cp.y, 4, 0, Math.PI * 2);
       ctx.fillStyle = '#fff';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(120,200,255,0.9)';
+      ctx.strokeStyle = 'rgba(29,120,214,0.95)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
     }

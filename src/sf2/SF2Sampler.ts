@@ -1,5 +1,5 @@
 import type { SF2ParsedData, ResolvedZone, ChannelId } from '../types';
-import { CHANNELS } from '../types';
+import { CHANNELS, DEFAULT_PANS, MIX } from '../types';
 
 const GEN_KEY_RANGE           = 43;
 const GEN_VEL_RANGE           = 44;
@@ -46,11 +46,11 @@ export class SF2Sampler {
     this.ctx = ctx;
 
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -18;
-    this.compressor.knee.value      = 6;
-    this.compressor.ratio.value     = 8;
-    this.compressor.attack.value    = 0.003;
-    this.compressor.release.value   = 0.15;
+    this.compressor.threshold.value = -14;
+    this.compressor.knee.value      = 8;
+    this.compressor.ratio.value     = 3;
+    this.compressor.attack.value    = 0.01;
+    this.compressor.release.value   = 0.2;
     this.compressor.connect(ctx.destination);
 
     this.analyser = ctx.createAnalyser();
@@ -73,9 +73,9 @@ export class SF2Sampler {
     this.channelPans = new Map();
     for (const id of CHANNELS) {
       const g = ctx.createGain();
-      g.gain.value = 1.0;
+      g.gain.value = MIX[id];
       const pan = ctx.createStereoPanner();
-      pan.pan.value = 0;
+      pan.pan.value = DEFAULT_PANS[id];
       g.connect(pan);
       pan.connect(this.masterGain);
       this.channelGains.set(id, g);
@@ -111,7 +111,16 @@ export class SF2Sampler {
 
   setChannelVolume(id: ChannelId, v: number): void {
     const g = this.channelGains.get(id);
-    if (g) g.gain.value = Math.max(0, Math.min(1, v));
+    if (g) g.gain.value = Math.max(0, Math.min(1, v)) * MIX[id];
+  }
+
+  /** Draw a volume curve ahead of time (for WAV export). */
+  automateChannelVolume(id: ChannelId, volumeAt: (t: number) => number, duration: number, offset = 0): void {
+    const g = this.channelGains.get(id);
+    if (!g) return;
+    for (let t = Math.max(0, Math.ceil(-offset / 0.05) * 0.05); t <= duration; t += 0.05) {
+      g.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, volumeAt(t))) * MIX[id], offset + t);
+    }
   }
 
   setChannelPan(id: ChannelId, pan: number): void {
@@ -241,6 +250,10 @@ export class SF2Sampler {
 
     const buf = this.ctx.createBuffer(1, len, hdr.sampleRate);
     const out = buf.getChannelData(0);
+    if (sf2.renderSample) {
+      sf2.renderSample(zone.sampleIndex).forEach((v, i) => { out[i] = v / 32768; });
+      return buf;
+    }
     const byteOffset = sf2.sampleDataOffset + hdr.start * 2;
     const available  = Math.floor((sf2.sampleDataBuffer.byteLength - byteOffset) / 2);
     const safeLen    = Math.min(len, available);
@@ -317,7 +330,9 @@ export class SF2Sampler {
     src.stop(releaseEnd + 0.05);
     this.activeNodes.push(src);
 
-    if (this.activeNodes.length > 512) this.activeNodes.splice(0, 128);
+    // Forget finished notes, so stopAll always reaches everything still queued,
+    // and unplug them, so they stop costing work.
+    src.onended = () => { gain.disconnect(); const i = this.activeNodes.indexOf(src); if (i >= 0) this.activeNodes.splice(i, 1); };
   }
 
   // ── Real-time MIDI play (held until noteOff) ───────────────────
