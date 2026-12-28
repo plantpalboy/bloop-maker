@@ -960,6 +960,7 @@ class App {
               <div class="save-top"><b>Save your song</b><button id="save-close" aria-label="Close">${ICON.close}</button></div>
               <button id="wav-loop-btn"><b>For a game</b><span>Repeats with no gap (WAV loop)</span></button>
               <button id="wav-btn"><b>The whole song</b><span>With an ending, for videos and streams (WAV)</span></button>
+              <p class="save-rights">It is yours. Use it in videos and games, even paid ones. No credit needed.</p>
               <details id="save-more">
                 <summary>More ways to save</summary>
                 <label class="save-name">File name <input type="text" id="export-name" maxlength="80" placeholder="song name"></label>
@@ -1156,6 +1157,7 @@ class App {
             </div>
 
             <h3>Questions</h3>
+            <p><strong>Can I use the songs in videos and games?</strong> yes, free or paid, and no credit is needed. nothing is copied from other music. if you load your own soundfont, check that its license allows it too.</p>
             <p><strong>Does this use AI?</strong> no. it is chord tables, melody rules and pattern generators written in TypeScript.</p>
             <p><strong>Why does it sound dark or odd sometimes?</strong> some moods and scales lean that way. press <em>happier</em>, or pick Cozy town.</p>
             <p><strong>How do I get the same song again?</strong> look on the song shelf, or open its share link. in the Studio, the same seed with the same settings also makes the same song.</p>
@@ -3910,6 +3912,7 @@ class App {
     const menu = document.getElementById('save-menu')!, saveBtn = document.getElementById('save-btn')!;
     const openMenu = (open: boolean) => {
       menu.hidden = !open;
+      this.toast?.classList.remove('on');
       if (open) (document.getElementById('save-more') as HTMLDetailsElement).open = this.view === 'studio' || IS_DEMO;
       saveBtn.setAttribute('aria-expanded', String(open));
       if (open) input('export-name').placeholder = this.fileName(true);
@@ -4041,7 +4044,9 @@ class App {
   private setSong(song: SongInfo) {
     this.song = song;
     this.keepBeat();
-    (document.getElementById('song-title') as HTMLInputElement).value = song.title;
+    const title = document.getElementById('song-title') as HTMLInputElement;
+    title.value = song.title;
+    title.classList.toggle('long', song.title.length > 22);
     const c = song.config;
     const facts = [
       c ? `${NOTE_NAMES[c.key]} ${song.scale ? SCALE_WORDS[song.scale] : ''}` : 'Imported',
@@ -4089,6 +4094,7 @@ class App {
   }
 
   private renderShelf() {
+    if (this.song.code) try { localStorage.setItem('bloopLast', this.song.code); } catch { /* storage full or blocked */ }
     const songs = this.shelf.list();
     document.getElementById('shelf-card')!.hidden = songs.length === 0;
     document.getElementById('shelf-list')!.replaceChildren(...songs.map(s => {
@@ -4134,8 +4140,16 @@ class App {
     this.setStatus('ok', play ? `"${recipe.title}" is back.` : ready);
   }
 
+  /** On a return visit the song you had last is waiting, ready to play. */
+  private openLastSong() {
+    if (this.song.code) return;
+    const last = this.shelf.list().find(s => s.code === localStorage.getItem('bloopLast'));
+    const recipe = last && decodeRecipe(last.code);
+    if (recipe) this.openRecipe(recipe, false, `Welcome back! "${recipe.title}" is where you left it. Press play!`);
+  }
+
   private openSharedLink() {
-    if (!location.hash.startsWith('#song=')) return;
+    if (!location.hash.startsWith('#song=')) { this.openLastSong(); return; }
     const recipe = decodeRecipe(location.hash), fromSite = location.hash.endsWith('&from=site');
     history.replaceState(null, '', location.pathname + location.search);
     // Browsers only allow sound after a click, so wait for Play.
@@ -4846,6 +4860,29 @@ class App {
   private setStatus(type: 'ok' | 'busy' | 'err', text: string) {
     this.statusEl.className  = `win-status ${type}`;
     this.statusPanel.textContent = text;
+    this.showToast(text);
+  }
+
+  private toast?: HTMLElement;
+  private toastTimer = 0;
+
+  /** Repeats a message above the player when the speech bubble is scrolled away or covered. */
+  private showToast(text: string) {
+    const box = this.statusPanel.getBoundingClientRect();
+    const player = document.querySelector('.player')!.getBoundingClientRect();
+    const seen = box.bottom > 0 && box.bottom < player.top && !document.querySelector('.modal-overlay.open');
+    clearTimeout(this.toastTimer);
+    if (seen || document.readyState !== 'complete') { this.toast?.classList.remove('on'); return; }
+    if (!this.toast) {
+      this.toast = document.createElement('div');
+      this.toast.className = 'toast';
+      this.toast.setAttribute('aria-hidden', 'true'); // the bubble already reads it out
+      document.body.append(this.toast);
+    }
+    this.toast.textContent = text;
+    this.toast.style.bottom = `${innerHeight - player.top + 14}px`;
+    this.toast.classList.add('on');
+    this.toastTimer = window.setTimeout(() => this.toast?.classList.remove('on'), 3500);
   }
 
   // ── Demo gating helpers ───────────────────────────────────────

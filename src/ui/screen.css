@@ -37,7 +37,7 @@ input[type="checkbox"]:checked::after { left: 3px; top: 2px; width: 10px; height
 .win-menubar { align-items: center; gap: 4px; padding: 6px 10px; flex-wrap: wrap; }
 .win-menu-item { padding: 5px 12px; font-weight: 700; }
 .win-dropdown-item { padding: 7px 18px; font-weight: 600; }
-.win-dropdown, .win-submenu { border-radius: 10px; padding: 6px 0; min-width: 210px; }
+.win-dropdown, .win-submenu { background: linear-gradient(var(--card), var(--card)), linear-gradient(var(--win), var(--win)); background-color: Canvas; border-radius: 10px; padding: 6px 0; min-width: 210px; }
 .menubar-gap { flex: 1; }
 .view-switch { display: flex; margin-left: 8px; padding: 3px; border-radius: 12px; background: var(--btn-lo2); border: 1px solid var(--b-btn); }
 .view-switch button { border: 0; box-shadow: none; background: transparent; padding: 4px 14px; transform: none; }
@@ -81,6 +81,7 @@ input[type="checkbox"]:checked::after { left: 3px; top: 2px; width: 10px; height
   flex: 1 1 260px; min-width: 0; font: 26px/1.2 var(--font-title) !important; padding: 4px 8px;
   background: transparent !important; border-color: transparent; box-shadow: none;
 }
+#song-title:not(:focus) { text-overflow: ellipsis; }
 #song-title:hover, #song-title:focus { border-color: var(--b-btn); }
 #song-facts { color: var(--txt-dim); font-weight: 700; }
 .btn-star { display: inline-flex; align-items: center; gap: 6px; }
@@ -170,6 +171,7 @@ input[type="checkbox"]:checked::after { left: 3px; top: 2px; width: 10px; height
 .player .btn-play { width: 56px; height: 48px; background: var(--sel-bg); color: var(--sel-txt); }
 .player .btn-play svg { width: 22px; height: 22px; }
 .player #jam-btn { width: auto; padding: 0 10px; }
+.player .btn-transport.active { background: #d8303c; color: #fff; border-color: #8f1420; }
 .seek-wrap { min-width: 60px; }
 .seek-slider { height: 24px; display: block; }
 .seek-time { min-width: 92px; font: 700 14px/1 'Nunito Variable', 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; }
@@ -197,10 +199,19 @@ input[type="checkbox"]:checked::after { left: 3px; top: 2px; width: 10px; height
 .save-top b { font-weight: 400; }
 .save-top button { display: grid; place-items: center; width: 34px; height: 34px; padding: 0 !important; }
 .save-top svg { width: 14px; height: 14px; }
+.save-rights { margin: 2px 4px; font-size: 13px; font-weight: 600; color: var(--txt-dim); }
 #save-more summary { cursor: pointer; font-weight: 700; padding: 6px 4px; }
 #save-more[open] { display: grid; gap: 6px; }
 #save-more button { width: 100%; margin-top: 6px; }
 .theme-dot { display: inline-block; width: 18px; height: 18px; margin-right: 9px; border-radius: 50%; vertical-align: -4px; border: 1px solid rgba(128, 128, 128, 0.6); }
+
+/* The same message as the dog's, for when the dog is off screen. */
+.toast {
+  position: fixed; left: 50%; translate: -50% 8px; z-index: 2000; width: max-content; max-width: min(480px, calc(100vw - 24px));
+  padding: 9px 16px; border-radius: 14px; background: #231a38; color: #fff; font-weight: 700; text-align: center; overflow-wrap: anywhere;
+  box-shadow: 0 6px 20px rgba(0, 20, 70, 0.4); opacity: 0; pointer-events: none; transition: opacity 0.15s, translate 0.15s;
+}
+.toast.on { opacity: 1; translate: -50% 0; }
 
 /* ── Coin rain and other silliness ───────────────────────── */
 .ascii-side span { pointer-events: auto; cursor: pointer; }
@@ -237,6 +248,11 @@ body.dark .player, body.dark .save-menu, body.dark .win-dropdown, body.dark .win
   .win-titlebar { border-radius: 0; }
   .win-body { padding: 14px 10px; }
   #song-title { flex-basis: 100%; font-size: 21px !important; }
+  #song-title.long { font-size: 17px !important; }
+  /* Menus open across the screen, so none of them hangs off the edge. */
+  .win-menubar { position: relative; }
+  .win-menu-item { position: static; }
+  .win-menu-item > .win-dropdown { left: 8px; right: 8px; }
   .card { padding: 20px 12px 14px; }
   .ascii-side { display: none; }
   .vibe-grid { grid-template-columns: repeat(3, 1fr); gap: 8px; }
@@ -253,11 +269,21 @@ body.dark .player, body.dark .save-menu, body.dark .win-dropdown, body.dark .win
   .gen-row { flex-wrap: wrap; }
   .gen-noise-row { padding-left: 0; }
   .player { bottom: 0; width: 100%; border-radius: 16px 16px 0 0; padding: 10px; }
-  .player-row { flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+  .player-row { flex-wrap: wrap; justify-content: space-between; gap: 6px 8px; }
+  #restart-btn, #stop-btn, #metro-btn, #jam-btn, .player .bpm-label { display: none; } /* tap the line to go back */
+  #play-mode { flex: 1 1 84px; min-width: 0; }
   .seek-wrap { order: -2; flex: 1 1 60%; }
   .seek-time { order: -1; }
   .vol { display: none; } /* phones have volume buttons */
   .menubar-gap { flex-basis: 0; }
+}
+/* A phone on its side. */
+@media (max-height: 480px) and (min-width: 681px) {
+  .player { bottom: 0; padding: 5px 12px; border-radius: 12px 12px 0 0; }
+  .player .btn-play { height: 40px; }
+  .btn-save, .btn-save:active:not(:disabled) { padding: 7px 18px; }
+  #restart-btn, #stop-btn, #metro-btn, #jam-btn { display: none; }
+  .save-menu { max-height: calc(100vh - 76px); overflow-y: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   .vibe:hover:not(:disabled), .vibe:active:not(:disabled) { transform: none; }
