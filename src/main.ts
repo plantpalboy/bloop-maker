@@ -1,15 +1,27 @@
+import '@fontsource/fredoka-one/latin-400.css';
+import '@fontsource-variable/nunito/wght.css';
 import './styles.css';
+import './ui/screen.css';
 import type { AppState, ChannelId, NoteEvent } from './types';
 import { CHANNELS, CHANNEL_META } from './types';
 import { parseSF2 } from './sf2/SF2Parser';
 import { SF2Sampler } from './sf2/SF2Sampler';
 import { processMIDI } from './midi/MIDIProcessor';
 import { buildMIDI, buildSingleChannelMIDI, downloadMIDI } from './midi/MIDIBuilder';
-import { exportWAV } from './midi/WavExporter';
+import { encodeWav, normalizingGain, renderSong, type RenderOptions } from './midi/WavExporter';
 import { Scheduler } from './engine/Scheduler';
 import { generate, type GenConfig, type GenMode, type ScaleType } from './generator/MelodyGenerator';
 import { scramble, type ScramblerConfig } from './generator/MIDIScrambler';
+import { coinRain, jump, woof } from './ui/fun';
+import { JINGLES, makeJingle, type JingleKind } from './generator/jingles';
 import { VolumeAutomation } from './VolumeAutomation';
+import { buildChipFont, chipPresetIndex, CHIP_FONT_NAME } from './sf2/ChipFont';
+import { decodeRecipe, encodeRecipe, type Recipe } from './share/recipe';
+import { songTitle } from './generator/titles';
+import { drawSongPicture } from './ui/songPicture';
+import { makeZip } from './share/zip';
+import { Shelf } from './ui/shelf';
+import { findVibe, pixelIcon, soundsForMode, SURPRISE_ICON, VIBES, type SoundSet, type Vibe } from './ui/vibes';
 import {
   IS_DEMO, DEMO_CHANNELS, DEMO_MODES, DEMO_PRESETS_PER_MODE, DEMO_ARP_STYLES,
   DEMO_ARCHETYPES, DEMO_STEER_MODES, DEMO_MAX_BARS, FULL_VERSION_URL,
@@ -51,13 +63,13 @@ const GEN_PRESETS: GenPreset[] = [
   { label: 'Ice Palace',           mode: 'ambient', bpm: 60,  scale: 'minor',            generateNoise: false },
   // ── Mid / Town / Adventure ──
   { label: 'Town Theme',           mode: 'mid',     bpm: 110, scale: 'major',            generateNoise: true  },
-  { label: 'Snowdin Town',         mode: 'mid',     bpm: 108, scale: 'mixolydian',       generateNoise: true  },
+  { label: 'Snowy Town',              mode: 'mid',     bpm: 108, scale: 'mixolydian',       generateNoise: true  },
   { label: 'Underground Market',   mode: 'mid',     bpm: 120, scale: 'dorian',           generateNoise: true  },
   { label: 'Adventure',            mode: 'mid',     bpm: 130, scale: 'mixolydian',       generateNoise: true  },
   { label: 'Dungeon Crawl',        mode: 'mid',     bpm: 115, scale: 'dorian',           generateNoise: true  },
   { label: 'Jazz Cafe',            mode: 'mid',     bpm: 105, scale: 'dorian',           generateNoise: true  },
   { label: 'Boss Prelude',         mode: 'mid',     bpm: 140, scale: 'minor',            generateNoise: true  },
-  { label: 'Ghost Fight',          mode: 'mid',     bpm: 150, scale: 'minor',            generateNoise: true  },
+  { label: 'Ghost Chase',             mode: 'mid',     bpm: 150, scale: 'minor',            generateNoise: true  },
   { label: 'Bittersweet',          mode: 'mid',     bpm: 95,  scale: 'mixolydian',       generateNoise: false },
   { label: 'Castle Theme',         mode: 'mid',     bpm: 125, scale: 'minor',            generateNoise: true  },
   { label: 'Overworld Map',        mode: 'mid',     bpm: 118, scale: 'major',            generateNoise: true  },
@@ -79,18 +91,18 @@ const GEN_PRESETS: GenPreset[] = [
   { label: 'Shop Theme',           mode: 'mid',     bpm: 115, scale: 'major',            generateNoise: true  },
   { label: 'Sad Ending',           mode: 'mid',     bpm: 80,  scale: 'minor',            generateNoise: false },
   // ── Battle / Boss ──
-  { label: 'Enemy Approaching',    mode: 'battle',  bpm: 168, scale: 'minor',            generateNoise: true  },
+  { label: 'Enemies Ahead',           mode: 'battle',  bpm: 168, scale: 'minor',            generateNoise: true  },
   { label: 'Battle!',              mode: 'battle',  bpm: 183, scale: 'minor',            generateNoise: true  },
-  { label: 'Heartache',            mode: 'battle',  bpm: 160, scale: 'minor',            generateNoise: true  },
+  { label: 'Broken Crown',            mode: 'battle',  bpm: 160, scale: 'minor',            generateNoise: true  },
   { label: 'Final Boss',           mode: 'battle',  bpm: 160, scale: 'minor',            generateNoise: true  },
   { label: 'Sky Chase',            mode: 'battle',  bpm: 200, scale: 'pentatonicMinor',  generateNoise: true  },
-  { label: 'Megalovania Vibes',    mode: 'battle',  bpm: 210, scale: 'minor',            generateNoise: true  },
+  { label: 'Last Stand',              mode: 'battle',  bpm: 210, scale: 'minor',            generateNoise: true  },
   { label: 'Panic Attack',         mode: 'battle',  bpm: 188, scale: 'dorian',           generateNoise: true  },
   { label: 'Dragon Boss',          mode: 'battle',  bpm: 175, scale: 'minor',            generateNoise: true  },
   { label: 'Cyber Boss',           mode: 'battle',  bpm: 195, scale: 'wholeTone',        generateNoise: true  },
   { label: 'True Final Boss',      mode: 'battle',  bpm: 220, scale: 'minor',            generateNoise: true  },
   { label: 'Rage Fight',           mode: 'battle',  bpm: 205, scale: 'pentatonicMinor',  generateNoise: true  },
-  { label: 'Undyne Vibes',         mode: 'battle',  bpm: 178, scale: 'dorian',           generateNoise: true  },
+  { label: 'Spear Knight',            mode: 'battle',  bpm: 178, scale: 'dorian',           generateNoise: true  },
   { label: 'Robot Army',           mode: 'battle',  bpm: 192, scale: 'minor',            generateNoise: true  },
   { label: 'Ice Queen',            mode: 'battle',  bpm: 165, scale: 'minor',            generateNoise: true  },
   { label: 'Chaos Theme',          mode: 'battle',  bpm: 215, scale: 'dorian',           generateNoise: true  },
@@ -151,7 +163,41 @@ interface HistoryEntry {
   channels: Record<ChannelId, NoteEvent[]>;
   duration: number;
   bpm: number;
+  song: SongInfo;
+  presets: Record<ChannelId, number>;
 }
+
+/** What we know about the current song besides its notes. */
+interface SongInfo {
+  title: string;
+  vibe?: string;
+  config: (GenConfig & { seed: number }) | null; // null for imported MIDI and old projects
+  scale: ScaleType | null;                       // the scale actually used
+  sounds?: SoundSet;
+  code: string;                                  // share code, '' when it cannot be recreated
+  edited: boolean;                               // notes changed by hand since it was made
+}
+
+const NO_SONG: SongInfo = { title: '', config: null, scale: null, code: '', edited: false };
+
+type PlayMode = 'loop' | 'once' | 'endless';
+type Tweak = 'longer' | 'shorter' | 'fresh' | 'happier' | 'darker' | 'faster' | 'slower' | 'busier' | 'calmer' | 'drums';
+
+const SCALE_WORDS: Record<ScaleType, string> = {
+  major: 'major', minor: 'minor', mixolydian: 'mixolydian', lydian: 'lydian', dorian: 'dorian',
+  pentatonicMinor: 'minor pentatonic', pentatonicMajor: 'major pentatonic', wholeTone: 'whole tone', harmonicMinor: 'harmonic minor',
+};
+// Darkest to brightest, for the "Happier" and "Darker" buttons.
+const MOOD_LADDER: ScaleType[] = ['harmonicMinor', 'minor', 'pentatonicMinor', 'dorian', 'mixolydian', 'pentatonicMajor', 'major', 'lydian'];
+
+const ICON = {
+  play: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 2l10 6-10 6z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 2h4v12H3zM9 2h4v12H9z" fill="currentColor"/></svg>',
+  stop: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v10H3z" fill="currentColor"/></svg>',
+  back: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 2h3v12H2zM14 2v12L6 8z" fill="currentColor"/></svg>',
+  close: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3l10 10M13 3L3 13" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/></svg>',
+  star: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.4 3.5 14.8l.9-5L.8 6.3l5-.7z" fill="currentColor"/></svg>',
+};
 
 interface BloopProject {
   version: number;
@@ -160,6 +206,10 @@ interface BloopProject {
   channels: Record<string, NoteEvent[]>;
   channelPresets?: Record<string, number>;
   channelPans?: Record<string, number>;
+  channelVolumes?: Record<string, number>;
+  channelFonts?: Record<string, string>; // soundfont name per channel
+  title?: string;
+  code?: string;
 }
 
 function makeDefaultState(): AppState {
@@ -228,7 +278,8 @@ class App {
   private metronomeOn = false;
   private currentTime = 0;
   private isDraggingSeek = false;
-  private lastGenConfig: GenConfig | null = null;
+  private song: SongInfo = NO_SONG;
+  private takeCount = 0; // numbers fresh takes for New take, extra bars and endless play
   private midiLoaded = false;
   // ── Live MIDI keyboard input ──────────────────────────────────
   private midiAccess: any = null;
@@ -237,7 +288,11 @@ class App {
   private midiActiveNotes = new Map<number, { startTime: number; velocity: number }>();
   private sf2FileName = '';
   private genMode: GenMode = 'mid';
-  private currentSongTitle = '';
+  private currentVibe: Vibe | undefined;
+  private view: 'simple' | 'studio' = 'simple';
+  private playMode: PlayMode = 'loop';
+  private shelf = new Shelf(localStorage);
+  private refreshSteer = () => {};
 
   // Solo
   private soloedChannel: ChannelId | null = null;
@@ -250,8 +305,8 @@ class App {
   private matrixRafId: number | null = null;
 
   // Undo/redo
-  private history: HistoryEntry[] = [];
-  private historyIndex = -1;
+  private undoStack: HistoryEntry[] = [];
+  private redoStack: HistoryEntry[] = [];
   private readonly MAX_HISTORY = 25;
 
   // Piano roll editor
@@ -270,7 +325,8 @@ class App {
   // Per-channel style preset for generation
   private channelStyle: Partial<Record<ChannelId, string>> = {};
   // Multi-SF2 support
-  private loadedSF2s: { name: string; sf2: ReturnType<typeof parseSF2> }[] = [];
+  // The first entry is always the built-in chip font, so there is always sound.
+  private loadedSF2s: { name: string; sf2: ReturnType<typeof parseSF2> }[] = [{ name: CHIP_FONT_NAME, sf2: buildChipFont() }];
   private channelSF2Idx: Partial<Record<ChannelId, number>> = {};
 
   // Energy curve (20 points, 0=silent 1=full)
@@ -287,11 +343,9 @@ class App {
   private swingActive = false;
   // Last generation metadata for inspector + JSON export
   private lastSeed = 0;
-  private sillyPrefix = 'bloop';
   private activeExtraChannels: Set<ChannelId> = new Set();
   private extraChannelRoles: Partial<Record<ChannelId, string>> = {};
   private bpmLocked = false;
-  private loopEnabled = false;
   private currentTheme = 'bloop';
   private volAuto = new VolumeAutomation();
   private vizColorIdx = 0;
@@ -344,11 +398,19 @@ class App {
   constructor(rootEl: HTMLElement) {
     this.root = rootEl;
     for (const id of CHANNELS) { this.channelPanValues[id] = 0; this.channelVolValues[id] = 1; }
+    this.state.sf2 = this.loadedSF2s[0].sf2;
     this.render();
     this.bindEvents();
-    this.drawOscIdle();
+    this.bindFriendlyControls();
+    this.populateInstrumentSelectors(true);
+    this.updateSF2List();
+    this.setView(localStorage.getItem('bloopView') === 'studio' ? 'studio' : 'simple', false);
+    this.setPlayMode('loop');
+    this.renderShelf();
+    this.updateTransportButtons();
+    this.watchCanvases();
+    this.startOscIdle();
     this.startMatrixIdle();
-    this.startBgGrid();
     // Restore theme preference ('dark' is a theme now; migrate the legacy bloopDark flag)
     this.vizCharPool = ASCII_POOLS[0].concat(ASCII_POOLS[4]);
     const savedTheme = localStorage.getItem('bloopTheme')
@@ -357,6 +419,8 @@ class App {
     this.injectSidePanels();
     this.applyDemoLimits();
     this.injectDemoBanner();
+    this.openSharedLink();
+    window.addEventListener('hashchange', () => this.openSharedLink());
   }
 
   // Top banner shown only in the demo build: a note plus Buy + Back-to-homepage buttons.
@@ -370,8 +434,8 @@ class App {
     const btn = 'display:inline-block;padding:4px 12px;border-radius:8px;border:2px solid #1a1a1a;'
       + 'font-weight:800;text-decoration:none;color:#1a1a1a;white-space:nowrap';
     bar.innerHTML =
-      `<span style="flex:1;min-width:0"><b>Bloop Maker demo.</b> Drag in a <b>.sf2 soundfont</b> to hear sound. 4 channels, no file export.</span>`
-      + `<a href="${FULL_VERSION_URL}" target="_blank" rel="noopener" style="${btn}background:#ffe14a">Buy · $12.99</a>`
+      `<span style="flex:1;min-width:0"><b>Bloop Maker demo.</b> 4 instruments, no file export.</span>`
+      + `<a href="${FULL_VERSION_URL}" target="_blank" rel="noopener" style="${btn}background:#ffe14a">Full version (free)</a>`
       + `<a href="../" style="${btn}background:#36e0c4">Back to homepage</a>`;
     document.body.appendChild(bar);
     document.body.style.paddingTop = '34px';
@@ -382,34 +446,37 @@ class App {
   private render() {
     this.root.innerHTML = `
       ${this.renderFAQModal()}
+      ${this.renderShareModal()}
       <input type="file" id="load-project-input" accept=".bloop" style="display:none">
 
-          <div class="win-titlebar">
-            <a class="win-title-text" href="https://bloopmaker.net" target="_blank" rel="noopener" title="Visit bloopmaker.net" style="text-decoration:none">${this.colorTitle('Bloop Maker')}</a>
-          </div>
+      <div class="win-titlebar">
+        <a class="win-title-text" href="https://bloopmaker.net" target="_blank" rel="noopener" title="Visit bloopmaker.net" style="text-decoration:none">${this.colorTitle('Bloop Maker')}</a>
+      </div>
 
       <nav class="win-menubar" aria-label="Application menu">
-        <div class="win-menu-item" id="menu-file" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">File
+        <div class="win-menu-item studio-only" id="menu-file" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">File
           <div class="win-dropdown">
             <div class="win-dropdown-item" data-action="new-project">New Project</div>
-            <div class="win-dropdown-item" data-action="load-project">Load Project...</div>
+            <div class="win-dropdown-item" data-action="load-project">Open Project...</div>
+            <div class="win-dropdown-item" data-action="save-project">Save Project...</div>
             <div class="win-dropdown-sep"></div>
-            <div class="win-dropdown-item" data-action="save-project">Save Project As...</div>
+            <div class="win-dropdown-item" data-action="open-code">Open a Song Code...</div>
+            <div class="win-dropdown-item" data-action="share">Share This Song...</div>
           </div>
         </div>
-        <div class="win-menu-item" id="menu-generate" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">Generate
+        <div class="win-menu-item studio-only" id="menu-generate" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">Make
           <div class="win-dropdown">
+            <div class="win-dropdown-item" data-action="random-preset">Surprise Me</div>
+            <div class="win-dropdown-item" data-action="more-bars">Add 16 More Bars</div>
+            <div class="win-dropdown-sep"></div>
             <div class="win-dropdown-item" data-action="quick-ambient">Quick Ambient</div>
             <div class="win-dropdown-item" data-action="quick-battle">Quick Battle</div>
             <div class="win-dropdown-item" data-action="quick-town">Quick Town Theme</div>
             <div class="win-dropdown-item" data-action="quick-jazz">Jazz Vibes</div>
             <div class="win-dropdown-item" data-action="quick-dream">Dreamy Whole-Tone</div>
-            <div class="win-dropdown-sep"></div>
-            <div class="win-dropdown-item" data-action="more-bars">Add 16 More Bars</div>
-            <div class="win-dropdown-item" data-action="random-preset">Randomize Everything</div>
           </div>
         </div>
-        <div class="win-menu-item" id="menu-presets" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">Presets
+        <div class="win-menu-item studio-only" id="menu-presets" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">Presets
           <div class="win-dropdown" id="presets-dropdown">
             ${(IS_DEMO
                 ? (DEMO_MODES as GenMode[])
@@ -425,69 +492,123 @@ class App {
         </div>
         <div class="win-menu-item" id="menu-themes" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">Themes
           <div class="win-dropdown">
-            <div class="win-dropdown-item" data-theme="bloop">Bloop</div>
-            <div class="win-dropdown-item" data-theme="aero">Aero</div>
-            <div class="win-dropdown-item" data-theme="green">Forest</div>
-            <div class="win-dropdown-item" data-theme="dark">Dark</div>
-            <div class="win-dropdown-item" data-theme="campfire">Smores</div>
-            <div class="win-dropdown-item" data-theme="matrix">Slime</div>
-            <div class="win-dropdown-item" data-theme="twilight">Grape</div>
-            <div class="win-dropdown-item" data-theme="arctic">Brrr</div>
-            <div class="win-dropdown-item" data-theme="sunset">Peachy</div>
-            <div class="win-dropdown-item" data-theme="ocean">Splash</div>
-            <div class="win-dropdown-item" data-theme="cyber">Zap</div>
-            <div class="win-dropdown-item" data-theme="paper">Doodle</div>
-            <div class="win-dropdown-item" data-theme="sakura">Bubblegum</div>
-            <div class="win-dropdown-item" data-theme="mint">Sprout</div>
+            <div class="win-dropdown-item" data-theme="bloop"><i class="theme-dot" style="background:linear-gradient(120deg,#fff8de 50%,#ff4aa2 50%)"></i>Bloop</div>
+            <div class="win-dropdown-item" data-theme="aero"><i class="theme-dot" style="background:linear-gradient(120deg,#e6f4ff 50%,#0063b1 50%)"></i>Aero</div>
+            <div class="win-dropdown-item" data-theme="green"><i class="theme-dot" style="background:linear-gradient(120deg,#e8f5e9 50%,#1a8a1a 50%)"></i>Forest</div>
+            <div class="win-dropdown-item" data-theme="dark"><i class="theme-dot" style="background:linear-gradient(120deg,#060e26 50%,#2882de 50%)"></i>Dark</div>
+            <div class="win-dropdown-item" data-theme="campfire"><i class="theme-dot" style="background:linear-gradient(120deg,#32261c 50%,#e8a838 50%)"></i>Smores</div>
+            <div class="win-dropdown-item" data-theme="matrix"><i class="theme-dot" style="background:linear-gradient(120deg,#061208 50%,#00ff66 50%)"></i>Slime</div>
+            <div class="win-dropdown-item" data-theme="twilight"><i class="theme-dot" style="background:linear-gradient(120deg,#282440 50%,#bd93f9 50%)"></i>Grape</div>
+            <div class="win-dropdown-item" data-theme="arctic"><i class="theme-dot" style="background:linear-gradient(120deg,#2e3440 50%,#88c0d0 50%)"></i>Brrr</div>
+            <div class="win-dropdown-item" data-theme="sunset"><i class="theme-dot" style="background:linear-gradient(120deg,#ffebde 50%,#e0563c 50%)"></i>Peachy</div>
+            <div class="win-dropdown-item" data-theme="ocean"><i class="theme-dot" style="background:linear-gradient(120deg,#0a2e36 50%,#26c4c4 50%)"></i>Splash</div>
+            <div class="win-dropdown-item" data-theme="cyber"><i class="theme-dot" style="background:linear-gradient(120deg,#120820 50%,#ff2eb4 50%)"></i>Zap</div>
+            <div class="win-dropdown-item" data-theme="paper"><i class="theme-dot" style="background:linear-gradient(120deg,#f4f2ec 50%,#3a3630 50%)"></i>Doodle</div>
+            <div class="win-dropdown-item" data-theme="sakura"><i class="theme-dot" style="background:linear-gradient(120deg,#ffebf4 50%,#e85a96 50%)"></i>Bubblegum</div>
+            <div class="win-dropdown-item" data-theme="mint"><i class="theme-dot" style="background:linear-gradient(120deg,#e0f7f0 50%,#12a884 50%)"></i>Sprout</div>
           </div>
         </div>
         <div class="win-menu-item" id="menu-help" role="button" aria-haspopup="true" aria-expanded="false" tabindex="0">Help
           <div class="win-dropdown">
-            <div class="win-dropdown-item" data-action="show-faq">FAQ / How to Use</div>
-            <div class="win-dropdown-item" data-action="show-tour">Show Welcome Tour</div>
+            <div class="win-dropdown-item" data-action="show-faq">How to Use</div>
+            <div class="win-dropdown-item" data-action="show-tour">Show Me Around</div>
             <div class="win-dropdown-sep"></div>
             <div class="win-dropdown-item" data-action="show-about">About</div>
             <div class="win-dropdown-item" data-action="visit-site">bloopmaker.net &#8599;</div>
           </div>
         </div>
+        <span class="menubar-gap"></span>
+        <button class="toolbar-btn" id="undo-btn" disabled title="Undo (Ctrl+Z)">Undo</button>
+        <button class="toolbar-btn" id="redo-btn" disabled title="Redo (Ctrl+Y)">Redo</button>
+        <div class="view-switch" role="group" aria-label="How much to show">
+          <button id="view-simple" title="Just the essentials">Simple</button>
+          <button id="view-studio" title="Every control">Studio</button>
+        </div>
       </nav>
-
-      <div class="win-toolbar" role="toolbar" aria-label="Edit toolbar">
-        <button class="toolbar-btn" id="undo-btn" disabled aria-label="Undo">Undo</button>
-        <button class="toolbar-btn" id="redo-btn" disabled aria-label="Redo">Redo</button>
-      </div>
 
       <main class="win-body" aria-label="Bloop Maker workspace">
 
-        <!-- SF2 -->
-        <section class="card" aria-labelledby="ct-sf2-lbl">
-          <div class="card-title ct-sf2" id="ct-sf2-lbl">Soundfont (SF2)</div>
-          <div class="sf2-drop-zone" id="sf2-drop">
-            <input type="file" id="sf2-input" accept=".sf2" multiple>
-            <div class="sf2-status" id="sf2-status">Drop .sf2 soundfonts here (supports multiple fonts)</div>
+        <!-- Pick a mood -->
+        <section class="card home-card" aria-labelledby="home-title">
+          <footer class="win-status" id="status-bar" aria-label="Messages">
+            <button class="dog-btn" id="dog-btn" aria-label="Pet the dog"><pre class="status-dog" aria-hidden="true">  / \\__
+ (    @\\___
+ /         O
+/   (_____/
+/_____/   U</pre></button>
+            <div class="status-bubble">
+              <div class="win-status-panel" id="status-text" role="status" aria-live="polite" aria-atomic="true">Press a picture to make a song!</div>
+            </div>
+          </footer>
+          <h1 class="sr-only" id="home-title">Pick a mood to make a song</h1>
+          <div class="vibe-grid">
+            ${VIBES.map(v => `
+            <button class="vibe" data-vibe="${v.id}" title="${v.hint}" aria-pressed="false" style="--tint:${v.color}">
+              ${pixelIcon(v.icon)}
+              <span class="vibe-text"><b>${v.label}</b></span>
+            </button>`).join('')}
           </div>
-          <div class="progress-wrap" id="sf2-progress-wrap" style="margin-top:6px">
-            <div class="progress-fill" id="sf2-progress-fill" style="width:0%"></div>
-          </div>
-          <div id="sf2-list" style="margin:4px 0;font:11px Tahoma;color:var(--txt-dis)"></div>
-          <div class="sf2-actions">
-            <button class="btn-random-sf2" id="sf2-random-btn" disabled>Random Presets</button>
+          <div class="go-row">
+            <button class="btn-surprise" id="surprise-btn" title="Random everything (X)">${pixelIcon(SURPRISE_ICON)} Surprise me</button>
+            <button class="btn-generate needs-song" id="gen-btn" title="A new song with the same mood (F)">Make a song</button>
           </div>
         </section>
 
-        <!-- Create -->
-        <section class="card" aria-labelledby="ct-create-lbl">
-          <div class="card-title ct-create" id="ct-create-lbl">Create Music</div>
+        <!-- The song -->
+        <section class="card song-card needs-song" aria-labelledby="ct-song-lbl">
+          <div class="card-title ct-transport" id="ct-song-lbl">Your song</div>
+          <div class="song-head">
+            <input type="text" id="song-title" maxlength="60" aria-label="Song name" title="Click to rename" spellcheck="false">
+            <span id="song-facts"><span id="song-key" class="studio-only"></span><span id="song-length"></span></span>
+            <button id="star-btn" class="btn-star" aria-pressed="false" title="Keep this song on your shelf">${ICON.star}<span>Keep</span></button>
+            <button id="share-btn" title="Copy a link that makes this exact song">Share</button>
+          </div>
+          <div class="chip-row needs-recipe" role="group" aria-label="Same song, but different">
+            <span class="chip-lead">Same song, but</span>
+            <button data-tweak="fresh" title="Same chords and hook, played differently">new notes</button>
+            <button data-tweak="happier">happier</button>
+            <button data-tweak="darker">darker</button>
+            <button data-tweak="faster">faster</button>
+            <button data-tweak="slower">slower</button>
+            <button data-tweak="busier">busier</button>
+            <button data-tweak="calmer">calmer</button>
+            <button data-tweak="longer">longer</button>
+            <button data-tweak="shorter">shorter</button>
+            <button data-tweak="drums" id="tweak-drums">no drums</button>
+            <button id="new-sounds-btn" title="Swap every instrument (G)">new sounds</button>
+          </div>
+          <div class="overview-wrap">
+            <canvas id="overview" width="1000" height="96" role="img" aria-label="Picture of the whole song. Click to jump to a spot."></canvas>
+            <div class="playhead" id="playhead-overview" hidden></div>
+          </div>
+          <div class="chip-row sounds-row needs-recipe" role="group" aria-label="Game sounds that match">
+            <span class="chip-lead">Game sounds that match</span>
+            ${JINGLES.map(j => `<button data-jingle="${j.kind}" title="Play it">${j.label}</button>`).join('')}
+            <button id="jingles-save" class="chip-save" title="Download all ${JINGLES.length} as WAV files in one zip">Save all ${JINGLES.length}</button>
+            <button id="jingle-save" class="chip-save" hidden></button>
+          </div>
+        </section>
+
+        <section class="card shelf-card" id="shelf-card" aria-labelledby="ct-shelf-lbl" hidden>
+          <div class="card-title ct-pp" id="ct-shelf-lbl">Song shelf</div>
+          <div class="shelf-list" id="shelf-list"></div>
+          <div class="fine-print">Your songs stay on this device. The star keeps one for good.<span class="studio-only"> Changed notes by hand? Save a Project too.</span></div>
+        </section>
+
+        <!-- Fine tuning -->
+        <section class="card studio-only" aria-labelledby="ct-create-lbl">
+          <div class="card-title ct-create" id="ct-create-lbl">Fine tuning</div>
           <div class="create-grid">
             <div>
               <div class="gen-noise-row">
                 <input type="checkbox" id="gen-noise" checked>
-                <label for="gen-noise" style="cursor:pointer;font:12px Tahoma">Generate drums</label>
+                <label for="gen-noise">Drums</label>
               </div>
               <div class="gen-row">
                 <span class="gen-label" id="lbl-gen-key">Key</span>
                 <select class="gen-select" id="gen-key" aria-labelledby="lbl-gen-key">
-                  ${NOTE_NAMES.map((n, i) => `<option value="${i}"${i===0?' selected':''}>${n}</option>`).join('')}
+                  <option value="any" selected>Any (new one each song)</option>
+                  ${NOTE_NAMES.map((n, i) => `<option value="${i}">${n}</option>`).join('')}
                 </select>
               </div>
               <div class="gen-row">
@@ -506,22 +627,22 @@ class App {
                 </select>
               </div>
               <div class="gen-row">
-                <span class="gen-label" id="lbl-gen-bpm">BPM</span>
+                <span class="gen-label" id="lbl-gen-bpm">Speed (BPM)</span>
                 <input type="number" class="gen-input" id="gen-bpm" value="130" min="40" max="220" aria-labelledby="lbl-gen-bpm">
-                <button class="toolbar-btn" id="tap-tempo-btn" title="Tap to set BPM" aria-label="Tap tempo — tap repeatedly to set BPM" style="margin-left:4px;padding:3px 7px;font-size:10px">Tap</button>
-                <button class="toolbar-btn" id="gen-bpm-lock" title="Lock BPM — presets won't change it" aria-label="Lock BPM — presets won't change it" aria-pressed="false" style="margin-left:2px;padding:3px 7px;font-size:10px">LOCK</button>
+                <button class="toolbar-btn" id="tap-tempo-btn" title="Tap along to set the speed">Tap</button>
+                <button class="toolbar-btn" id="gen-bpm-lock" title="Lock the speed, so moods and presets do not change it" aria-pressed="false">Lock</button>
               </div>
               <div class="gen-row">
                 <span class="gen-label" id="lbl-gen-bars">Bars</span>
                 <input type="number" class="gen-input" id="gen-bars" value="32" min="4" max="128" aria-labelledby="lbl-gen-bars">
               </div>
               <div class="gen-row">
-                <span class="gen-label" id="lbl-gen-sparseness">Sparse</span>
-                <input type="range" class="gen-input" id="gen-sparseness" min="0" max="1" value="0.4" step="0.05" style="flex:1" aria-labelledby="lbl-gen-sparseness" aria-valuetext="40%">
+                <span class="gen-label" id="lbl-gen-sparseness">Empty space</span>
+                <input type="range" class="gen-input" id="gen-sparseness" min="0" max="1" value="0.4" step="0.05" aria-labelledby="lbl-gen-sparseness" aria-valuetext="40%">
               </div>
-              <div class="gen-row" style="align-items:center;gap:6px">
-                <span class="gen-label" id="lbl-arp-style">Arp Style</span>
-                <select id="arp-style-sel" class="gen-input" style="font-size:11px;flex:1" aria-labelledby="lbl-arp-style">
+              <div class="gen-row">
+                <span class="gen-label" id="lbl-arp-style">Chord style</span>
+                <select id="arp-style-sel" class="gen-input" aria-labelledby="lbl-arp-style">
                   <option value="auto">Auto (random per song)</option>
                   <optgroup label="Classic">
                     <option value="up">Up</option>
@@ -562,15 +683,11 @@ class App {
                   </optgroup>
                 </select>
               </div>
-              <div class="gen-row" style="align-items:center">
-                <span class="gen-label">Motif Lock</span>
-                <div id="motif-btns" style="display:inline-flex;gap:2px"></div>
-                <button id="motif-clear" class="btn-sm" aria-label="Clear motif lock" style="margin-left:4px">&#10005;</button>
-                <canvas id="motif-canvas" width="120" height="22" style="margin-left:6px;border:1px solid #444;background:#111;vertical-align:middle"></canvas>
-              </div>
-              <div class="gen-row" style="align-items:center;gap:6px">
-                <span class="gen-label" id="lbl-archetype">Archetype</span>
-                <select id="archetype-sel" class="gen-input" style="font-size:11px;flex:1" title="Select a motif archetype — sets the repeating melodic shape for the whole song" aria-labelledby="lbl-archetype">
+            </div>
+            <div>
+              <div class="gen-row">
+                <span class="gen-label" id="lbl-archetype">Hook shape</span>
+                <select id="archetype-sel" class="gen-input" title="Select a motif archetype — sets the repeating melodic shape for the whole song" aria-labelledby="lbl-archetype">
                   <option value="">None (free generation)</option>
                   <optgroup label="3-note (Short &amp; punchy)">
                     <option value="motif-preset-jab">Jab — root, 5th, back</option>
@@ -634,68 +751,140 @@ class App {
                     <option value="motif-preset-groove">Groove — funky repeats with movement</option>
                   </optgroup>
                 </select>
-                <button id="arch-rand-toggle" class="btn-sm" aria-label="Randomize archetype — when active, Randomize Everything also picks a random archetype and arp style" aria-pressed="false" style="font-size:10px;opacity:0.5;white-space:nowrap" title="When lit, Randomize Everything also picks a random archetype and arp style">Rnd</button>
-                <button id="arch-clear" class="btn-sm" aria-label="Clear archetype and motif lock" style="font-size:10px" title="Clear archetype and motif lock">X</button>
+                <button id="arch-rand-toggle" class="btn-sm" aria-pressed="false" title="When lit, Surprise me also picks a random hook and chord style">Mix</button>
+                <button id="arch-clear" class="btn-sm" title="Clear the hook">Clear</button>
               </div>
-              <div class="gen-row" style="align-items:center;gap:6px;flex-wrap:wrap">
-                <span class="gen-label">Inspector</span>
-                <span id="seed-display" style="font-size:10px;opacity:0.6;font-family:monospace;white-space:nowrap">seed: —</span>
-                <span id="motif-inspector" style="font-size:10px;opacity:0.6;font-family:monospace;white-space:nowrap">motif: —</span>
-                <span style="display:inline-flex;align-items:center;gap:4px;white-space:nowrap">
-                  <input id="seed-input" type="text" inputmode="numeric" placeholder="seed" title="Type a seed number to regenerate the exact same song, or leave blank for random" aria-label="Seed number — type to reproduce a specific song" style="width:70px;font-size:10px;font-family:monospace" />
-                  <button id="use-seed-btn" class="btn-sm" style="font-size:10px" title="Generate using the seed typed on the left">Use seed</button>
-                  <button id="copy-seed-btn" class="btn-sm" style="font-size:10px">Copy seed</button>
-                </span>
+              <div class="gen-row">
+                <span class="gen-label">Draw a hook</span>
+                <div id="motif-btns"></div>
+                <canvas id="motif-canvas" width="120" height="22"></canvas>
               </div>
-              <div class="gen-row" style="align-items:center;gap:4px;flex-wrap:wrap">
+              <div class="gen-row wrap">
                 <span class="gen-label">Steer</span>
-                <button id="steer-bright"    class="btn-sm" style="font-size:10px;opacity:0.45" title="Force major/lydian, high register, bright accompaniment">Bright</button>
-                <button id="steer-focused"   class="btn-sm" style="font-size:10px;opacity:0.45" title="Simple rhythm, max phrase repetition, hard chord-tone snap — very hooky">Focused</button>
-                <button id="steer-cinematic" class="btn-sm" style="font-size:10px;opacity:0.45" title="Minor/harmonic-minor, pedal bass, wide dynamics, no drums">Cinematic</button>
-                <button id="steer-lush"      class="btn-sm" style="font-size:10px;opacity:0.45" title="Major/lydian, heavy pad, legato, BPM 80-100, no drums — warm and cozy">Lush</button>
-                <button id="steer-punchy"    class="btn-sm" style="font-size:10px;opacity:0.45" title="Staccato, hard downbeat accents, no pad, low sparseness — tight and energetic">Punchy</button>
-                <button id="steer-lofi"      class="btn-sm" style="font-size:10px;opacity:0.45" title="Dorian/pentatonic minor, high sparseness, slow BPM, no drums — intimate and sad">Lofi</button>
+                <button id="steer-bright"    class="btn-sm" title="Major scales, higher notes, energetic backing">Bright</button>
+                <button id="steer-focused"   class="btn-sm" title="Simple rhythm and lots of repeats: very catchy">Focused</button>
+                <button id="steer-cinematic" class="btn-sm" title="Minor scales, held bass, no drums">Cinematic</button>
+                <button id="steer-lush"      class="btn-sm" title="Major scales, big pads, smooth notes, no drums">Lush</button>
+                <button id="steer-punchy"    class="btn-sm" title="Short notes and hard accents, drums on">Punchy</button>
+                <button id="steer-lofi"      class="btn-sm" title="Slow, quiet and a little sad, no drums">Lofi</button>
               </div>
-              <div class="gen-row" style="align-items:center;gap:4px;flex-wrap:wrap">
-                <span class="gen-label">Post-gen</span>
-                <button id="global-swing"    class="btn-sm" aria-pressed="false" style="font-size:10px" title="Toggle swing: delay all off-beat notes by 15ms across every channel">Swing</button>
-                <button id="global-compress" class="btn-sm" style="font-size:10px" title="Compress velocities: bring loud notes down and quiet notes up toward the middle">Compress</button>
-                <button id="global-swell"    class="btn-sm" style="font-size:10px" title="Swell: quiet start, loud end — velocity crescendo across the whole song">Swell</button>
-                <button id="global-doubletime" class="btn-sm" style="font-size:10px" title="Double Time: halve all note timings so the song plays twice as busy at the same BPM">2x Time</button>
-                <button id="global-halftime"   class="btn-sm" style="font-size:10px" title="Half Time: double all note timings for a slow dramatic weight">0.5x Time</button>
-                <button id="global-quantize"   class="btn-sm" style="font-size:10px" title="Quantize: snap every note onset to the chosen grid — tightens recorded or loose timing">Quantize</button>
-                <select id="quantize-grid" class="gen-select" style="font-size:10px;padding:1px 2px;width:auto" title="Quantize grid" aria-label="Quantize grid division">
-                  <option value="4">1/4</option>
-                  <option value="8" selected>1/8</option>
-                  <option value="16">1/16</option>
-                </select>
+              <div class="gen-row wrap">
+                <span class="gen-label">Seed</span>
+                <input id="seed-input" type="text" inputmode="numeric" placeholder="number" title="The same seed with the same settings makes the same song" aria-label="Seed number">
+                <button id="use-seed-btn" class="btn-sm" title="Make a song from the number on the left">Use</button>
+                <button id="copy-seed-btn" class="btn-sm" title="Copy the current seed">Copy</button>
+                <span id="seed-display" class="mono">seed: none yet</span>
+                <span id="motif-inspector" class="mono"></span>
               </div>
-              <button class="btn-generate" id="gen-btn">Generate!</button>
+              <div class="shortcuts-panel">
+                <div class="shortcuts-title">Keyboard shortcuts</div>
+                <div class="shortcuts-grid">
+                  <span><kbd>Space</kbd> Play / Pause</span>
+                  <span><kbd>R</kbd> Play from the start</span>
+                  <span><kbd>F</kbd> Make a song</span>
+                  <span><kbd>X</kbd> Surprise me</span>
+                  <span><kbd>G</kbd> New sounds</span>
+                  <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo</span>
+                  <span><kbd>Ctrl</kbd>+<kbd>Y</kbd> Redo</span>
+                  <span><kbd>Ctrl</kbd>+<kbd>&uarr;</kbd>/<kbd>&darr;</kbd> Speed (Shift: bigger steps)</span>
+                </div>
+              </div>
             </div>
+          </div>
+        </section>
 
+        <!-- Instruments -->
+        <section class="card needs-song studio-only" aria-labelledby="ct-channels-lbl">
+          <div class="card-title ct-channels" id="ct-channels-lbl">Instruments</div>
+          <div class="channels-list" id="channels-list">
+            ${this.visibleChannelIds().map(id => this.renderChannelRow(id)).join('')}
+            ${IS_DEMO ? '<div class="fine-print">Demo: 4 instruments. The full version adds sparkle, pad and 3 extra instruments.</div>' : this.renderAddChannel()}
+          </div>
+        </section>
+
+        <!-- Finishing touches -->
+        <section class="card studio-only" aria-labelledby="ct-pp-lbl">
+          <div class="card-title ct-pp" id="ct-pp-lbl">Finishing touches</div>
+          <div class="gen-row wrap">
+            <span class="gen-label">Whole song</span>
+            <button id="global-swing"    class="btn-sm" aria-pressed="false" title="Nudge the off-beat notes 30 ms later. Click again to undo it">Nudge off-beats</button>
+            <button id="global-compress" class="btn-sm" title="Bring loud and quiet notes closer together">Even out loudness</button>
+            <button id="global-swell"    class="btn-sm" title="Quiet start, loud end">Swell</button>
+            <button id="global-doubletime" class="btn-sm" title="Squeeze the song into half the time">2x time</button>
+            <button id="global-halftime"   class="btn-sm" title="Stretch the song to twice the time">0.5x time</button>
+            <button id="global-quantize"   class="btn-sm" title="Snap every note to the grid. Tidies up recorded playing">Snap to grid</button>
+            <select id="quantize-grid" class="gen-select" title="Grid size" aria-label="Grid size">
+              <option value="4">1/4</option>
+              <option value="8" selected>1/8</option>
+              <option value="16">1/16</option>
+            </select>
+          </div>
+          <div class="pp-grid">
             <div>
+              <div class="pp-row">
+                <span class="pp-label" id="lbl-swing">Swing</span>
+                <input type="range" class="range-input" id="swing-slider" min="0" max="0.33" value="0" step="0.01" aria-labelledby="lbl-swing" aria-valuetext="0%">
+                <span class="pp-val" id="swing-val" aria-hidden="true">0%</span>
+              </div>
+              <div class="pp-note">For playing and WAV files. Notes stay as they are.</div>
+            </div>
+            <div>
+              <div class="pp-row">
+                <span class="pp-label" id="lbl-humanize">Humanize</span>
+                <input type="range" class="range-input" id="humanize-amount" min="0" max="1" value="0.35" step="0.05" aria-labelledby="lbl-humanize" aria-valuetext="35%">
+                <span class="pp-val" id="humanize-val" aria-hidden="true">35%</span>
+              </div>
+              <button class="btn-humanize" id="humanize-btn" disabled>Apply humanize</button>
+            </div>
+            <div>
+              <div class="pp-row">
+                <span class="pp-label" id="lbl-reverb">Echo room</span>
+                <input type="range" class="range-input" id="reverb-wet" min="0" max="1" value="0" step="0.05" aria-labelledby="lbl-reverb" aria-valuetext="0%">
+                <span class="pp-val" id="reverb-val" aria-hidden="true">0%</span>
+              </div>
+              <div class="pp-row">
+                <span class="pp-label" id="lbl-reverb-decay">Room size</span>
+                <input type="range" class="range-input" id="reverb-decay" min="0.3" max="5" value="1.5" step="0.1" aria-labelledby="lbl-reverb-decay" aria-valuetext="1.5s">
+                <span class="pp-val" id="reverb-decay-val" aria-hidden="true">1.5s</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Bring your own -->
+        <section class="card studio-only" aria-labelledby="ct-sf2-lbl">
+          <div class="card-title ct-sf2" id="ct-sf2-lbl">Bring your own</div>
+          <div class="own-grid">
+            <div>
+              <h2 class="own-title">Sounds</h2>
+              <div class="sf2-drop-zone" id="sf2-drop">
+                <input type="file" id="sf2-input" accept=".sf2" multiple aria-label="Add soundfont files">
+                <div class="sf2-status" id="sf2-status">Drop .sf2 soundfonts here, or click. Optional: chip sounds are built in.</div>
+              </div>
+              <div class="progress-wrap" id="sf2-progress-wrap"><div class="progress-fill" id="sf2-progress-fill" style="width:0%"></div></div>
+              <div id="sf2-list"></div>
+              <button class="btn-random-sf2" id="sf2-random-btn">Shuffle all sounds</button>
+            </div>
+            <div>
+              <h2 class="own-title">A MIDI file</h2>
               <div class="drop-zone" id="midi-drop">
-                <input type="file" id="midi-input" accept=".mid,.midi">
-                <span class="drop-icon">MIDI</span>
-                <div class="drop-label">Drop MIDI or click</div>
+                <input type="file" id="midi-input" accept=".mid,.midi" aria-label="Open a MIDI file">
+                <div class="drop-label">Drop a .mid here, or click</div>
                 <div class="drop-filename" id="midi-filename"></div>
               </div>
               <div class="scramble-row">
-                <span class="scramble-label">Transpose</span>
-                <input type="range" class="range-input" id="sc-transpose" min="-12" max="12" value="0" step="1">
+                <span class="scramble-label">Octave</span>
+                <input type="range" class="range-input" id="sc-transpose" min="-12" max="12" value="0" step="1" aria-label="Octave shift">
                 <span class="scramble-val" id="sc-transpose-val">0 oct</span>
               </div>
               <div class="scramble-row">
                 <span class="scramble-label">Variation</span>
-                <input type="range" class="range-input" id="sc-variation" min="0" max="1" value="0.3" step="0.05">
+                <input type="range" class="range-input" id="sc-variation" min="0" max="1" value="0.3" step="0.05" aria-label="Variation">
                 <span class="scramble-val" id="sc-variation-val">0.3</span>
               </div>
-              <div class="scramble-row" style="margin-bottom:8px">
-                <label class="scramble-check">
-                  <input type="checkbox" id="sc-snap" checked>
-                  Scale snap
-                </label>
-                <select class="gen-select" id="sc-scale" style="flex:1;margin-left:8px">
+              <div class="scramble-row">
+                <label class="scramble-check"><input type="checkbox" id="sc-snap" checked> Keep in scale</label>
+                <select class="gen-select" id="sc-scale" aria-label="Scale to keep to">
                   <option value="minor">Minor</option>
                   <option value="harmonicMinor">Harmonic Minor</option>
                   <option value="mixolydian">Mixolydian</option>
@@ -707,139 +896,74 @@ class App {
                   <option value="wholeTone">Whole Tone</option>
                 </select>
               </div>
-              <button class="btn-scramble" id="scramble-btn" disabled>Scramble MIDI!</button>
-
-              <div class="shortcuts-panel">
-                <div class="shortcuts-title">Keyboard Shortcuts</div>
-                <div class="shortcuts-grid">
-                  <span><kbd>Space</kbd> Play / Pause</span>
-                  <span><kbd>R</kbd> Restart &amp; Play</span>
-                  <span><kbd>F</kbd> Generate</span>
-                  <span><kbd>X</kbd> Randomize &amp; Generate</span>
-                  <span><kbd>G</kbd> Random presets</span>
-                  <span><kbd>Ctrl</kbd>+<kbd>Z</kbd> Undo</span>
-                  <span><kbd>Ctrl</kbd>+<kbd>Y</kbd> Redo</span>
-                  <span><kbd>Ctrl</kbd>+<kbd>&uarr;</kbd>/<kbd>&darr;</kbd> BPM &plusmn;1 (Shift &plusmn;5)</span>
-                </div>
-              </div>
-
-              <footer class="win-status" id="status-bar" aria-label="Status bar">
-                <pre class="status-dog" aria-hidden="true">  / \\__
- (    @\\___
- /         O
-/   (_____/
-/_____/   U</pre>
-                <div class="status-bubble">
-                  <div class="win-status-panel" id="status-text" role="status" aria-live="polite" aria-atomic="true">Ready — generate a song or drop a MIDI file.</div>
-                </div>
-              </footer>
-            </div>
-          </div>
-          <div class="progress-wrap" id="progress-wrap">
-            <div class="progress-fill" id="progress-fill" style="width:0%"></div>
-          </div>
-        </section>
-
-        <!-- Channels -->
-        <section class="card" aria-labelledby="ct-channels-lbl">
-          <div class="card-title ct-channels" id="ct-channels-lbl">Channels</div>
-          <div class="midi-bar" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;font:11px Tahoma;padding:6px 8px;border:1px solid var(--b-card);border-radius:var(--radius);background:var(--btn-hi2)">
-            <button class="btn-sm" id="midi-connect">Connect MIDI Keyboard</button>
-            <span id="midi-status" style="opacity:.75">No device connected</span>
-            <button class="btn-sm" id="midi-record" disabled title="Start playing + recording your live keyboard into the armed track(s). Click again to stop.">● Record</button>
-            <span id="midi-armed" style="opacity:.75;font-weight:700"></span>
-            <span style="opacity:.55;margin-left:auto">To record: <b>1.</b> Connect &amp; <b>Arm</b> a track · <b>2.</b> press <b>● Record</b> · <b>3.</b> play · <b>4.</b> Record again to stop.</span>
-          </div>
-          <div class="channels-list" id="channels-list">
-            ${this.visibleChannelIds().map(id => this.renderChannelRow(id)).join('')}
-            ${IS_DEMO ? `
-            <div style="margin-top:6px;font:10px Tahoma;color:var(--txt-dis)">Demo: 4 channels — the full version adds arp, pad, and 3 extra channels.</div>
-            ` : `
-            <div style="margin-top:6px;display:flex;gap:6px;align-items:center">
-              <button class="toolbar-btn" id="add-channel-btn" title="Add an extra instrument channel">+ Add Channel</button>
-              <span id="extra-ch-hint" style="font:10px Tahoma;color:var(--txt-dis)">${this.activeExtraChannels.size === 0 ? 'Up to 3 extra channels' : `${this.activeExtraChannels.size}/3 added`}</span>
-            </div>
-            `}
-          </div>
-        </section>
-
-        <!-- Post-processing -->
-        <section class="card" aria-labelledby="ct-pp-lbl">
-          <div class="card-title ct-pp" id="ct-pp-lbl">Post-Processing</div>
-          <div class="pp-grid">
-            <div>
-              <div class="pp-row">
-                <span class="pp-label" id="lbl-swing">Swing</span>
-                <input type="range" class="range-input" id="swing-slider" min="0" max="0.33" value="0" step="0.01" aria-labelledby="lbl-swing" aria-valuetext="0%">
-                <span class="pp-val" id="swing-val" aria-hidden="true">0%</span>
-              </div>
-              <div class="pp-note">Playback only, non-destructive</div>
+              <button class="btn-scramble" id="scramble-btn" disabled>Scramble the notes</button>
             </div>
             <div>
-              <div class="pp-row">
-                <span class="pp-label" id="lbl-humanize">Humanize</span>
-                <input type="range" class="range-input" id="humanize-amount" min="0" max="1" value="0.35" step="0.05" aria-labelledby="lbl-humanize" aria-valuetext="35%">
-                <span class="pp-val" id="humanize-val" aria-hidden="true">35%</span>
+              <h2 class="own-title">A MIDI keyboard</h2>
+              <ol class="own-steps">
+                <li>Connect it.</li>
+                <li>Press <b>Arm</b> on the instrument you want to play.</li>
+                <li>Press <b>Record</b> and play. Press it again to stop.</li>
+              </ol>
+              <div class="gen-row wrap">
+                <button class="btn-sm" id="midi-connect">Connect keyboard</button>
+                <button class="btn-sm" id="midi-record" disabled>&#9679; Record</button>
               </div>
-              <button class="btn-humanize" id="humanize-btn" disabled>Apply Humanize</button>
+              <div id="midi-status" class="fine-print">Nothing connected</div>
+              <div id="midi-armed" class="fine-print"></div>
             </div>
-            <div>
-              <div class="pp-row">
-                <span class="pp-label" id="lbl-reverb">Reverb</span>
-                <input type="range" class="range-input" id="reverb-wet" min="0" max="1" value="0" step="0.05" aria-labelledby="lbl-reverb" aria-valuetext="0%">
-                <span class="pp-val" id="reverb-val" aria-hidden="true">0%</span>
-              </div>
-              <div class="pp-row">
-                <span class="pp-label" id="lbl-reverb-decay">Decay</span>
-                <input type="range" class="range-input" id="reverb-decay" min="0.3" max="5" value="1.5" step="0.1" aria-labelledby="lbl-reverb-decay" aria-valuetext="1.5s">
-                <span class="pp-val" id="reverb-decay-val" aria-hidden="true">1.5s</span>
-              </div>
-            </div>
-          </div>
-
-        </section>
-
-        <!-- Transport -->
-        <section class="card" aria-labelledby="ct-transport-lbl">
-          <div class="card-title ct-transport" id="ct-transport-lbl">Transport</div>
-          <div class="transport-main">
-            <div class="transport-controls">
-              <div class="transport-row">
-                <button class="btn-transport" id="restart-btn" disabled title="Back to start (R)" aria-label="Restart — back to start">|&lt;</button>
-                <button class="btn-transport" id="play-btn" disabled aria-label="Play" aria-pressed="false">&gt;</button>
-                <button class="btn-transport" id="stop-btn" disabled aria-label="Stop">[]</button>
-                <button class="btn-transport" id="loop-btn" title="Loop: replay bars seamlessly (off = infinite mode)" aria-label="Loop — replay bars seamlessly" aria-pressed="false" style="font-size:13px">↻</button>
-                <button class="btn-transport" id="metro-btn" title="Metronome: click track on every beat" aria-label="Metronome — click track on every beat" aria-pressed="false" style="font-size:13px">&#9685;</button>
-                <button class="btn-transport" id="jam-btn" title="Jam: restart, loop, and record your MIDI playing until you pause or stop" aria-label="Jam mode — restart, loop and record MIDI" style="font-size:11px">&#9679; Jam</button>
-                <div class="seek-wrap">
-                  <input type="range" class="seek-slider" id="seek-slider" min="0" max="300" value="0" step="0.1" aria-label="Playback position">
-                </div>
-                <div class="seek-time" id="time-display">00:00 / 00:00</div>
-              </div>
-              <div class="volume-row">
-                <span class="gen-label" id="lbl-vol">Volume</span>
-                <input type="range" class="range-input" id="vol-slider" min="0" max="1" value="0.75" step="0.01" aria-labelledby="lbl-vol" aria-valuetext="75%">
-                <span class="scramble-val" id="vol-val" aria-hidden="true">75%</span>
-              </div>
-              <div class="transport-meta">
-                <div class="bpm-control">
-                  <label class="bpm-label" for="bpm-input">BPM</label>
-                  <input type="number" class="bpm-input" id="bpm-input" value="--" min="20" max="300" title="Change BPM (rescales notes)" aria-label="BPM — beats per minute (rescales notes)">
-                </div>
-                <input type="text" id="export-name" placeholder="file name (auto)" title="Custom export file name — leave blank for auto" style="font:10px Tahoma;padding:2px 4px;width:100px;background:#222;color:#ccc;border:1px solid #444;border-radius:2px">
-                <button class="btn-download" id="download-btn" disabled>Save MIDI</button>
-                <button class="btn-download" id="wav-btn" disabled>Save WAV</button>
-              </div>
-            </div>
-            <canvas id="osc-canvas" class="osc-canvas" width="220" height="108"></canvas>
           </div>
         </section>
 
-        <div style="position:relative;width:100%;margin-top:4px">
-          <canvas id="matrix-canvas" title="Click to change colors" style="width:100%;height:80px;display:block;background:transparent;border-top:1px solid rgba(0,0,0,0.12);cursor:pointer" width="1200" height="80"></canvas>
+        <div class="more-row simple-only needs-song">
+          <span>Want to change the instruments, edit notes or use your own sounds?</span>
+          <button id="open-studio">Open the Studio</button>
         </div>
 
-      </main><!-- end win-body -->
+        <canvas id="matrix-canvas" title="Click to change colors" width="1200" height="80"></canvas>
+
+      </main>
+
+      <!-- Player -->
+      <div class="player" role="region" aria-label="Player">
+        <div class="progress-wrap" id="progress-wrap"><div class="progress-fill" id="progress-fill" style="width:0%"></div></div>
+        <div class="player-row">
+          <button class="btn-transport" id="restart-btn" disabled title="Back to the start (R plays from the start)" aria-label="Back to the start">${ICON.back}</button>
+          <button class="btn-transport btn-play" id="play-btn" disabled aria-label="Play" title="Play or pause (Space)">${ICON.play}</button>
+          <button class="btn-transport" id="stop-btn" disabled aria-label="Stop" title="Stop">${ICON.stop}</button>
+          <div class="seek-wrap"><input type="range" class="seek-slider" id="seek-slider" min="0" max="300" value="0" step="0.1" aria-label="Playback position"></div>
+          <div class="seek-time" id="time-display">0:00 / 0:00</div>
+          <select id="play-mode" aria-label="What happens at the end" title="What happens at the end">
+            <option value="loop">Repeat</option>
+            <option value="once">Play once</option>
+            <option value="endless">Never stop</option>
+          </select>
+          <span class="studio-only player-extra">
+            <label class="bpm-label" for="bpm-input">BPM</label>
+            <input type="number" class="bpm-input" id="bpm-input" placeholder="--" min="20" max="300" title="Change the speed of this song">
+            <button class="btn-transport" id="metro-btn" title="Metronome: click on every beat" aria-label="Metronome" aria-pressed="false">&#9685;</button>
+            <button class="btn-transport" id="jam-btn" title="Jam: loop from the start and record your keyboard" aria-label="Jam: loop and record your keyboard">&#9679; Jam</button>
+          </span>
+          <label class="vol" title="Listening volume. Saved files are always full volume."><span>Volume</span><input type="range" id="vol-slider" min="0" max="1" value="0.75" step="0.01" aria-valuetext="75%"><span id="vol-val" class="sr-only">75%</span></label>
+          <canvas id="osc-canvas" class="osc-canvas" width="220" height="108" aria-hidden="true"></canvas>
+          <div class="save-wrap">
+            <button class="btn-save" id="save-btn" disabled aria-haspopup="true" aria-expanded="false" aria-controls="save-menu">Save</button>
+            <div class="save-menu" id="save-menu" hidden>
+              <div class="save-top"><b>Save your song</b><button id="save-close" aria-label="Close">${ICON.close}</button></div>
+              <button id="wav-loop-btn"><b>For a game</b><span>Repeats with no gap (WAV loop)</span></button>
+              <button id="wav-btn"><b>The whole song</b><span>With an ending, for videos and streams (WAV)</span></button>
+              <details id="save-more">
+                <summary>More ways to save</summary>
+                <label class="save-name">File name <input type="text" id="export-name" maxlength="80" placeholder="song name"></label>
+                <button id="layers-btn"><b>Calm, normal and danger loops</b><span>3 WAVs that line up, so a game can fade between them</span></button>
+                <button id="download-btn"><b>MIDI</b><span>The notes, for other music programs</span></button>
+                <button id="save-project-btn"><b>Project</b><span>Everything, to keep working on later</span></button>
+                <button id="info-btn" class="studio-only"><b>Session notes</b><span>Text file with seed, settings and instruments</span></button>
+              </details>
+            </div>
+          </div>
+        </div>
+      </div>
     `;
 
     // DOM refs
@@ -889,165 +1013,164 @@ class App {
     }
   }
 
+  private renderAddChannel(): string {
+    const n = this.activeExtraChannels.size;
+    return `<div class="add-channel">
+      ${n >= 3 ? '' : '<button class="toolbar-btn" id="add-channel-btn">+ Add an instrument</button>'}
+      <span class="fine-print">${n === 0 ? 'Up to 3 more. They join in on the next song, or press New take.' : `${n} of 3 added. Press New take to fill it.`}</span>
+    </div>`;
+  }
+
+  private bindAddChannel() {
+    document.getElementById('add-channel-btn')?.addEventListener('click', () => {
+      const next = (['extra1', 'extra2', 'extra3'] as ChannelId[]).find(e => !this.activeExtraChannels.has(e));
+      if (!next) return;
+      this.activeExtraChannels.add(next);
+      this.extraChannelRoles[next] = 'arp';
+      this.rerenderChannelsList();
+    });
+  }
+
   private renderChannelRow(id: ChannelId): string {
     const m = CHANNEL_META[id];
+    const extra = id.startsWith('extra');
+    const styles: Partial<Record<ChannelId, [string, string][]>> = {
+      pulse3: [['arp', 'Arpeggio'], ['melody', 'Melody']],
+      wave: [['bass', 'Plain bass'], ['pedal', 'Held bass'], ['synco', 'Off-beat bass'], ['march', 'March'], ['walking', 'Walking'], ['waltz', 'Waltz'], ['alberti', 'Rolling'], ['melody', 'Melody']],
+    };
+    const styleOptions = extra ? [['arp', 'Arpeggio'], ['bell', 'Bells'], ['pad', 'Pad'], ['strum', 'Strum'], ['bass', 'Bass']] : styles[id];
+    const tool = (name: string, label: string, title: string) => `<button class="btn-sm" id="${name}-${id}" disabled title="${title}">${label}</button>`;
     return `
-      <div class="channel-row" data-channel="${id}" id="row-${id}">
+      <div class="channel-row" data-channel="${id}" id="row-${id}" style="border-left-color:${m.color}">
         <div class="ch-top">
-          <div class="channel-label">${m.label}</div>
+          <div class="channel-label"><b>${m.label}</b><span>${m.job}</span></div>
           <div class="ch-canvas-wrap">
             <canvas class="channel-canvas" id="canvas-${id}" width="400" height="52"></canvas>
-            <canvas class="vol-auto-canvas" id="volauto-${id}" width="400" height="52" title="Volume automation — click to add keypoints, drag to move, double-click to remove"></canvas>
-          </div>
-          <div class="channel-note-count" id="count-${id}">0 notes</div>
-        </div>
-        <div class="ch-controls">
-          <div class="ch-btns">
-            <span class="ch-grp-lbl">Mix</span>
-            <button class="btn-solo"      id="solo-${id}" title="Solo: mute every other channel and hear only this one">SOLO</button>
-            <button class="btn-mute"      id="mute-${id}" title="Mute: silence this channel">MUTE</button>
-
-            <span class="ch-grp-lbl">Live</span>
-            <button class="btn-midi-arm"  id="midi-arm-${id}" title="Arm this channel for your live MIDI keyboard (play along / record into it)">Arm</button>
-
-            <span class="ch-grp-lbl">Song</span>
-            <button class="btn-regen"     id="regen-${id}"     disabled title="Regenerate just this channel, keeping the same key and chords">Regen</button>
-            <button class="btn-lock" id="lock-${id}" title="Lock: protect this channel so Generate / Regen never changes it">LOCK</button>
-            <button class="btn-sm"        id="clear-${id}"     title="Clear all notes from this channel" style="font-size:10px">Clear</button>
-
-            <span class="ch-grp-lbl">Note tools</span>
-            <button class="btn-simplify"  id="simplify-${id}"    disabled title="Simplify: thin out fast runs, add breathing room">Simplify</button>
-            <button class="btn-sm"        id="ghost-${id}"      disabled title="Ghost: drop all velocities by 25 — sits back in the mix" style="font-size:10px">Ghost</button>
-            <button class="btn-sm"        id="boost-${id}"      disabled title="Boost: raise all velocities by 20 — pushes channel forward" style="font-size:10px">Boost</button>
-            <button class="btn-sm"        id="staccato-${id}"   disabled title="Staccato: cut all note durations to 40% — punchy and separated" style="font-size:10px">Stacc</button>
-            <button class="btn-sm"        id="legato-${id}"     disabled title="Legato: extend all note durations to 95% — smooth connected line" style="font-size:10px">Legato</button>
-            <button class="btn-sm"        id="harmonize-${id}"  disabled title="Harmonize: add a scale-third below every note at -15 velocity" style="font-size:10px">Harm</button>
-            <button class="btn-sm"        id="retrograde-${id}" disabled title="Retrograde: reverse the order of all notes in time" style="font-size:10px">Retro</button>
-            <button class="btn-sm"        id="oct-up-${id}"     disabled title="Shift all notes up one octave" style="font-size:10px">Oct+</button>
-            <button class="btn-sm"        id="oct-dn-${id}"     disabled title="Shift all notes down one octave" style="font-size:10px">Oct-</button>
-
-            <span class="ch-grp-lbl">Pitch</span>
-            <div class="ch-transpose">
-              <button class="btn-tr" id="tr-dn-${id}"     title="-1 semitone">-1</button>
-              <button class="btn-tr" id="tr-up-${id}"     title="+1 semitone">+1</button>
-              <button class="btn-tr" id="tr-oct-dn-${id}" title="-1 octave" style="width:26px;font-size:9px">-12</button>
-              <button class="btn-tr" id="tr-oct-up-${id}" title="+1 octave" style="width:26px;font-size:9px">+12</button>
-            </div>
-
-            <span class="ch-grp-lbl">Edit</span>
-            <button class="btn-edit-roll" id="edit-${id}" title="Open the piano roll to draw / erase notes">Piano Roll</button>
-            <button class="btn-export-ch" id="export-ch-${id}" disabled title="Save this channel as a .mid (MIDI) file">Save MIDI</button>
-            <div class="ch-sparse-wrap" title="Sparseness: how often this channel rests when you Generate. 0% = busy/full, 100% = empty (skip this channel).">
-              <span class="ch-slider-lbl">Sparse</span>
-              <input type="range" class="ch-sparse" id="sparse-${id}" min="0" max="1" value="${this.channelSparseValues[id] ?? 0}" step="0.05" aria-valuetext="${Math.round((this.channelSparseValues[id] ?? 0) * 100)}%">
-            </div>
-            <select class="ch-style-select" id="style-${id}" title="Generation style for this channel">
-              <option value="auto">Auto</option>
-              ${id === 'pulse1' || id === 'pulse2' ? '<option value="melody">Melody</option><option value="accomp">Chords</option><option value="stab">Chord Stab</option>' : ''}
-              ${id === 'pulse3' ? '<option value="arp">Arpeggio</option><option value="melody">Melody</option>' : ''}
-              ${id === 'pad' ? '<option value="pad">Pad</option>' : ''}
-              ${id === 'wave' ? '<option value="bass">Bass (Auto)</option><option value="pedal">Pedal Bass</option><option value="synco">Synco Bass</option><option value="march">March Bass</option><option value="walking">Walking Bass</option><option value="waltz">Waltz Bass</option><option value="alberti">Alberti Bass</option><option value="melody">Melody</option>' : ''}
-              ${id === 'noise' ? '<option value="drums">Drums</option><option value="off">Off</option>' : ''}
-              ${['extra1','extra2','extra3'].includes(id) ? '<option value="arp">Arpeggio</option><option value="bell">Bells</option><option value="pad">Pad</option><option value="strum">Chord Strum</option><option value="bass">Bass</option><option value="off">Off</option>' : ''}
-            </select>
-            <select class="ch-sf2-select" id="sf2-src-${id}" title="Which soundfont this channel uses" style="display:none;font:10px Tahoma;padding:1px 2px;max-width:80px">
-            </select>
-            <select class="instrument-select" id="select-${id}">
-              <option value="0">-- No SF2 --</option>
-            </select>
-          </div>
-          <div class="ch-sliders">
-            <div class="ch-step-ctrl" title="Channel volume">
-              <span class="ch-slider-lbl">VOL</span>
-              <div class="ch-btn-group">
-                <button class="btn-chstep" id="chvol-dn-${id}">-</button>
-                <span class="ch-step-val" id="chvol-val-${id}">100%</span>
-                <button class="btn-chstep" id="chvol-up-${id}">+</button>
-              </div>
-            </div>
-            <div class="ch-step-ctrl" title="Pan: Left / Center / Right">
-              <span class="ch-slider-lbl">PAN</span>
-              <div class="ch-btn-group">
-                <button class="btn-chstep" id="pan-dn-${id}">◄</button>
-                <span class="ch-step-val ch-pan-val" id="pan-val-${id}">${formatPan(Math.round(this.channelPanValues[id] * 100))}</span>
-                <button class="btn-chstep" id="pan-up-${id}">►</button>
-              </div>
-            </div>
-            ${['extra1','extra2','extra3'].includes(id) ? `<button class="btn-remove-ch" id="remove-ch-${id}" title="Remove this channel" style="margin-left:auto;padding:2px 7px;font-size:10px;background:#c0392b;color:#fff;border:none;border-radius:3px;cursor:pointer">✕ Remove</button>` : ''}
+            <canvas class="vol-auto-canvas" id="volauto-${id}" width="400" height="52" title="Click to add a volume point, drag to move it, double-click to remove it"></canvas>
+            <div class="playhead" id="playhead-${id}" hidden></div>
           </div>
         </div>
+        <div class="ch-btns">
+          <button class="btn-mute"      id="mute-${id}" title="Silence this instrument">Mute</button>
+          <button class="btn-solo"      id="solo-${id}" title="Hear only this instrument">Solo</button>
+          <button class="btn-regen"     id="regen-${id}" disabled title="New notes for this instrument. The rest of the song stays">New take</button>
+          <button class="btn-lock"      id="lock-${id}" aria-pressed="false" title="Keep these notes when you make the next song">Lock</button>
+          <button class="btn-edit-roll" id="edit-${id}" title="Add notes by clicking, remove them by clicking again">Edit notes</button>
+          <select class="ch-sf2-select" id="sf2-src-${id}" title="Which set of sounds" aria-label="${m.label} sound set" style="display:none"></select>
+          <select class="instrument-select" id="select-${id}" aria-label="${m.label} sound" title="Sound"></select>
+          <span class="ch-step-ctrl" title="Volume">
+            <button class="btn-chstep" id="chvol-dn-${id}" aria-label="${m.label} quieter">-</button>
+            <span class="ch-step-val" id="chvol-val-${id}">${Math.round((this.channelVolValues[id] ?? 1) * 100)}%</span>
+            <button class="btn-chstep" id="chvol-up-${id}" aria-label="${m.label} louder">+</button>
+          </span>
+          ${extra ? `<button class="btn-remove-ch" id="remove-ch-${id}" title="Remove this instrument">Remove</button>` : ''}
+        </div>
+        <details class="ch-more studio-only"><summary>More tools</summary>
+        <div class="ch-btns">
+          <span class="ch-step-ctrl" title="Left or right speaker">
+            <button class="btn-chstep" id="pan-dn-${id}" aria-label="${m.label} more left">&#9668;</button>
+            <span class="ch-step-val ch-pan-val" id="pan-val-${id}">${formatPan(Math.round(this.channelPanValues[id] * 100))}</span>
+            <button class="btn-chstep" id="pan-up-${id}" aria-label="${m.label} more right">&#9658;</button>
+          </span>
+          <button class="btn-volline" id="volline-${id}" aria-pressed="false" title="Draw volume changes over the notes">Volume line</button>
+          <button class="btn-midi-arm" id="midi-arm-${id}" title="Play this instrument from your MIDI keyboard">Arm</button>
+          <span class="ch-grp-lbl">Notes</span>
+          ${tool('simplify', 'Simplify', 'Thin out fast runs')}
+          ${tool('ghost', 'Quieter', 'Play every note softer')}
+          ${tool('boost', 'Louder', 'Play every note harder')}
+          ${tool('staccato', 'Short', 'Cut notes to 40% of their length')}
+          ${tool('legato', 'Smooth', 'Trim notes to 95% of their length')}
+          ${tool('harmonize', 'Harmony', 'Add a second note below each note')}
+          ${tool('retrograde', 'Reverse', 'Play the notes backwards')}
+          ${tool('oct-dn', 'Octave -', 'One octave lower')}
+          ${tool('oct-up', 'Octave +', 'One octave higher')}
+          <button class="btn-sm" id="tr-dn-${id}" title="One semitone lower">-1</button>
+          <button class="btn-sm" id="tr-up-${id}" title="One semitone higher">+1</button>
+          <button class="btn-sm" id="clear-${id}" title="Remove every note">Clear</button>
+          <button class="btn-export-ch" id="export-ch-${id}" disabled title="Save only this instrument as MIDI">Save MIDI</button>
+          <span class="ch-grp-lbl">Next song</span>
+          <label class="ch-sparse-wrap" title="How often this instrument rests. All the way right leaves it out.">Rests
+            <input type="range" class="ch-sparse" id="sparse-${id}" min="0" max="1" value="${this.channelSparseValues[id] ?? 0}" step="0.05" aria-valuetext="${Math.round((this.channelSparseValues[id] ?? 0) * 100)}%">
+          </label>
+          ${styleOptions ? `<select class="ch-style-select" id="style-${id}" aria-label="${m.label} playing style" title="Playing style">
+            <option value="auto">Any style</option>${styleOptions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}
+          </select>` : ''}
+          <span class="channel-note-count" id="count-${id}">0 notes</span>
+        </div></details>
       </div>
     `;
   }
 
   private renderFAQModal(): string {
     return `
-      <div id="faq-modal" class="modal-overlay">
+      <div id="faq-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="How to use Bloop Maker">
         <div class="modal-window" style="max-width:600px">
           <div class="modal-titlebar">
-            <span class="modal-title-text">Bloop Maker — Help & FAQ</span>
+            <span class="modal-title-text">How to use Bloop Maker</span>
             <button class="modal-close" id="faq-close">Close</button>
           </div>
-          <div class="modal-body" style="font-size:12px;line-height:1.6">
+          <div class="modal-body">
+            <h3>The short version</h3>
+            <p>pick a mood. a song starts playing. not quite right? press <strong>Make another</strong>, or nudge it with the <em>Same song, but</em> buttons. like it? press <strong>Keep</strong>, then <strong>Save</strong>.</p>
 
             <h3>What is this?</h3>
-            <p>Bloop Maker is a <strong>procedural MIDI composer</strong>. it writes original video-game-style music from scratch using coded music-theory rules, chord progressions, melody contour, motif repetition, harmonic rhythm, bass logic, drum patterns. no AI. no internet. no samples copied from other music. it all runs right in your browser.</p>
+            <p>Bloop Maker writes original game music with music-theory rules: chords, hooks, bass lines and drum patterns, all in code. no AI, no samples from other music, and your songs never leave your computer.</p>
 
-            <h3>Step 1 — Get a Soundfont</h3>
-            <p>to hear audio you need a free <strong>.sf2 soundfont file</strong>. search for <em>GeneralUser GS sf2</em> or <em>FluidR3 GM sf2</em>, both are free and work great. drag the file into the Soundfont box. without a soundfont you can still generate and export MIDI, you just won't hear playback inside the app.</p>
+            <h3>Changing a song</h3>
+            <p><strong>Same song, but</strong> keeps the song and changes one thing. <strong>New take</strong> on an instrument rewrites just that part, in the same key and chords. <strong>Lock</strong> keeps an instrument's notes when you make the next song. <strong>Edit notes</strong> opens the notes: click an empty spot to add one (drag right to make it longer), click a note to remove it, scroll to zoom.</p>
 
-            <h3>Step 2 — Generate a Song</h3>
-            <p>pick a <strong>Preset</strong> from the dropdown for a quick start, or set Mode / BPM / Key / Scale yourself. hit <strong>Generate!</strong>. press <strong>Space</strong> or the play button to hear it.</p>
-            <p>use the <strong>Steer</strong> buttons before generating to push toward a feel: <em>Bright</em> forces cheerful major/lydian songs, <em>Cinematic</em> forces dark minor with no drums, <em>Lush</em> makes warm cozy music, <em>Punchy</em> makes tight energetic songs, <em>Lofi</em> makes sparse slow intimate songs, <em>Focused</em> maxes out hook repetition.</p>
+            <h3>Saving</h3>
+            <p><strong>Loop for a game</strong> is cut to the exact length, and the ringing end carries over into the start, so it repeats with no gap.<br>
+            <strong>Full song</strong> plays once and fades out naturally.<br>
+            <strong>Calm, normal and danger loops</strong> are three versions of the same length. start all three together in your game and fade between them.<br>
+            <strong>MIDI</strong> is the notes only, for other music programs.<br>
+            <strong>Project</strong> keeps everything, with your hand edits, so you can carry on later.</p>
 
-            <h3>Step 3 — Shape It</h3>
-            <p><strong>Archetype</strong> — pick a motif shape from the dropdown (3, 4, 5, 6, or 8 notes). this pattern repeats as the main hook through the whole song, moved to fit each chord. <strong>Arp Style</strong> controls how the harmony channel plays its chords, try a few, they change the texture completely.</p>
-            <p><strong>Regen</strong> on any channel regenerates just that one channel and keeps everything else. it uses the same seed as the original generation, so the result stays in key and in the same chord progression.</p>
+            <h3>Sharing</h3>
+            <p><strong>Share</strong> gives you a link or a code. it holds the recipe of the song, so whoever opens it gets the same notes. changes you made by hand are not in it. send a Project file for those.</p>
 
-            <h3>Step 4 — Refine with Post-Gen Buttons</h3>
-            <p>Per-channel: <strong>Simplify</strong> thins out fast runs · <strong>Ghost</strong> pulls the channel back in the mix · <strong>Boost</strong> pushes it forward · <strong>Stacc</strong> makes notes punchy and short · <strong>Legato</strong> makes them smooth and connected · <strong>Harm</strong> adds a harmony note below every note · <strong>Retro</strong> reverses the note order · <strong>Oct+ / Oct-</strong> shifts the whole channel up or down an octave.</p>
-            <p>Global: <strong>Swing</strong> delays off-beat notes 30ms across all channels (toggle, click again to remove) · <strong>Compress</strong> narrows the velocity range · <strong>Swell</strong> adds a volume crescendo from start to end · <strong>2x Time</strong> halves all timings (twice as busy) · <strong>0.5x Time</strong> doubles all timings (half as busy).</p>
+            <h3>The Studio</h3>
+            <p>switch from <strong>Simple</strong> to <strong>Studio</strong> at the top for everything else: key, scale, hook shapes, steering, note tools, volume lines, echo, MIDI files, MIDI keyboards, and your own <strong>.sf2 soundfonts</strong> for different instruments. (search for <em>GeneralUser GS sf2</em>, it is free.)</p>
 
-            <h3>Step 5 — Edit Notes</h3>
-            <p>click <strong>Piano Roll</strong> on any channel to open the note editor. click empty space to add a note. click a note to remove it. drag right while placing to stretch the duration. scroll wheel to zoom. click the piano keys on the left to preview pitches.</p>
-
-            <h3>Step 6 — Export</h3>
-            <p><strong>Save MIDI</strong> — exports a standard .mid file. open it in any DAW, notation software, or MIDI device. what you hear is what you get, all your edits and post-gen changes come along.</p>
-            <p><strong>Save WAV</strong> — renders to audio using the loaded soundfont. needs a soundfont.</p>
-            <p>each channel also has its own <strong>Save MIDI</strong> button, for exporting just that one channel.</p>
-
-            <h3>Playback Modes</h3>
-            <p>Normal = plays once · Loop (↻) = replays the same bars seamlessly · Infinite = auto-adds more bars so the song never ends.</p>
-
-            <h3>Keyboard Shortcuts</h3>
-            <div class="tip" style="font-size:11px">
-              <strong>Space</strong> Play / Pause &nbsp;·&nbsp;
-              <strong>R</strong> Restart and Play &nbsp;·&nbsp;
-              <strong>F</strong> Generate &nbsp;·&nbsp;
-              <strong>X</strong> Randomize Everything and Generate<br>
-              <strong>G</strong> Randomize instrument presets &nbsp;·&nbsp;
-              <strong>Ctrl+Z</strong> Undo &nbsp;·&nbsp;
-              <strong>Ctrl+Y</strong> Redo &nbsp;·&nbsp;
-              <strong>Ctrl/⌘ + ↑ / ↓</strong> BPM ±1 (Shift = ±5)
+            <h3>Keyboard shortcuts</h3>
+            <div class="tip">
+              <strong>Space</strong> play / pause &nbsp;·&nbsp; <strong>R</strong> play from the start &nbsp;·&nbsp; <strong>F</strong> make a song &nbsp;·&nbsp; <strong>X</strong> surprise me<br>
+              <strong>G</strong> new sounds &nbsp;·&nbsp; <strong>Backspace</strong> back 5 seconds &nbsp;·&nbsp; <strong>Ctrl+Z</strong> undo &nbsp;·&nbsp; <strong>Ctrl+Y</strong> redo
             </div>
 
-            <h3>FAQ</h3>
-            <p><strong>Does this use AI?</strong> no. the music is made entirely by coded music-theory rules, chord progression tables, melody algorithms, motif logic, and pattern generators written in TypeScript. no machine learning, no neural networks, no external APIs.</p>
-            <p><strong>Does it need the internet?</strong> no. once the page loads it runs completely offline. nothing leaves your machine.</p>
-            <p><strong>Why does it sound dark/weird sometimes?</strong> some modes and scales lean that way on purpose. use the <em>Bright</em> or <em>Lush</em> steer button before generating to push toward cheerful. the <em>Focused</em> steer makes hooks more repetitive and easy to recognize.</p>
-            <p><strong>How do I get the same song again?</strong> copy the seed from the Inspector row (or the Copy Seed button) and share it. the same seed + the same settings always make the same song.</p>
-            <p><strong>Why does per-channel Regen sound different from the original?</strong> it uses the same seed and same chord progression as the original, but a little randomness (ornaments, rhythm variation) changes each time you call it. it'll always stay in the same key and scale.</p>
-            <p><strong>Can I import my own MIDI?</strong> yes, drop any .mid file into the MIDI drop zone. then edit it, scramble it, or re-export it.</p>
-
-            <p style="margin-top:16px;color:var(--txt-dis);font-size:10px;text-align:center">Bloop Maker — procedural game music composer · runs offline · no AI<br>more info and guides at <a href="https://bloopmaker.net" target="_blank" rel="noopener">bloopmaker.net</a></p>
+            <h3>Questions</h3>
+            <p><strong>Does this use AI?</strong> no. it is chord tables, melody rules and pattern generators written in TypeScript.</p>
+            <p><strong>Why does it sound dark or odd sometimes?</strong> some moods and scales lean that way. press <em>happier</em>, or pick Cozy town.</p>
+            <p><strong>How do I get the same song again?</strong> look on the song shelf, or open its share link. in the Studio, the same seed with the same settings also makes the same song.</p>
+            <p><strong>I hear nothing.</strong> check the volume slider at the bottom, and that no instrument is on Solo.</p>
           </div>
-          <div class="modal-footer">
-            <button id="faq-close-btn">Got it!</button>
-          </div>
+          <div class="modal-footer"><button id="faq-close-btn">Got it!</button></div>
         </div>
       </div>
       ${this.renderAboutModal()}
     `;
+  }
+
+  private renderShareModal(): string {
+    return `
+      <div id="share-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Share or open a song">
+        <div class="modal-window" style="max-width:520px">
+          <div class="modal-titlebar">
+            <span class="modal-title-text">Share or open a song</span>
+            <button class="modal-close" id="share-close">Close</button>
+          </div>
+          <div class="modal-body">
+            <div id="share-mine">
+              <h3>This song</h3>
+              <p id="share-note"></p>
+              <div class="share-line"><input type="text" id="share-text" readonly aria-label="Link or code for this song"><button id="share-copy">Copy</button></div>
+            </div>
+            <h3>Got one from a friend?</h3>
+            <div class="share-line"><input type="text" id="code-input" placeholder="paste a link or code here" aria-label="Song link or code"><button id="code-open">Open</button></div>
+            <p id="code-error" role="alert"></p>
+          </div>
+        </div>
+      </div>`;
   }
 
   private renderAboutModal(): string {
@@ -1091,20 +1214,23 @@ class App {
     // Keyboard shortcuts
     document.addEventListener('keydown', e => {
       const tag = (e.target as HTMLElement).tagName;
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (tag === 'INPUT' && !['range', 'checkbox'].includes((e.target as HTMLInputElement).type)) return;
+      if (document.querySelector('.modal-overlay.open')) return;
+      const withModifier = e.ctrlKey || e.metaKey || e.altKey;
       if (e.code === 'Space') { e.preventDefault(); this.togglePlay(); }
-      if (e.key === 'r' || e.key === 'R') { e.preventDefault(); this.restartAndPlay(); }
-      if (e.key === 'z' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); this.undo(); }
-      if ((e.key === 'y' && (e.ctrlKey || e.metaKey)) || (e.key === 'z' && (e.ctrlKey || e.metaKey) && e.shiftKey)) { e.preventDefault(); this.redo(); }
+      if (!withModifier && (e.key === 'r' || e.key === 'R')) { e.preventDefault(); this.restartAndPlay(); }
+      if (e.key === 'z' && (e.ctrlKey || e.metaKey) && !e.shiftKey) { e.preventDefault(); this.undo(); }
+      if ((e.key === 'y' && (e.ctrlKey || e.metaKey)) || (e.key.toLowerCase() === 'z' && (e.ctrlKey || e.metaKey) && e.shiftKey)) { e.preventDefault(); this.redo(); }
       if (e.key === 'Backspace') {
         e.preventDefault();
         const newTime = Math.max(0, this.currentTime - 5);
         if (this.state.isPlaying) this.seekTo(newTime);
         else this.currentTime = newTime;
       }
-      if (e.key === 'f' || e.key === 'F') { e.preventDefault(); this.runGenerator(); }
-      if (e.key === 'g' || e.key === 'G') { e.preventDefault(); this.randomizeSF2Presets(); }
-      if (e.key === 'x' || e.key === 'X') { e.preventDefault(); this.randomAndGenerate(); }
+      if (!withModifier && (e.key === 'f' || e.key === 'F')) { e.preventDefault(); this.makeAnother(); }
+      if (!withModifier && (e.key === 'g' || e.key === 'G')) { e.preventDefault(); this.randomizeSF2Presets(); }
+      if (!withModifier && (e.key === 'x' || e.key === 'X')) { e.preventDefault(); this.randomAndGenerate(); }
       // Ctrl/Cmd + Arrow adjusts BPM (plain arrows are left free for keyboard/AT navigation)
       if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
@@ -1159,6 +1285,7 @@ class App {
     // Dropdown actions — support both click and keyboard activation
     document.querySelectorAll('.win-dropdown-item').forEach(item => {
       (item as HTMLElement).setAttribute('tabindex', '0');
+      if (!(item as HTMLElement).dataset.action) return; // themes and presets have their own handlers
       const activate = (e: Event) => {
         e.stopPropagation();
         document.querySelectorAll('.win-menu-item.open').forEach(el => {
@@ -1198,19 +1325,14 @@ class App {
     });
 
     // Click the visualizer to change its colors
-    document.getElementById('matrix-canvas')?.addEventListener('click', () => {
+    document.getElementById('matrix-canvas')?.addEventListener('click', e => {
+      const at = e.offsetX / (e.currentTarget as HTMLElement).clientWidth;
+      this.boop(JINGLES[Math.max(0, Math.min(JINGLES.length - 1, Math.floor(at * JINGLES.length)))].kind, e.currentTarget as HTMLElement);
       this.vizColorIdx = (this.vizColorIdx + 1) % VIZ_SCHEMES.length;
       this.updateSidePanelColors();
       if (this.oscAnalyser) { this.startMatrixOsc(); } else { this.startMatrixIdle(); }
     });
-    document.getElementById('add-channel-btn')?.addEventListener('click', () => {
-      const extras: ChannelId[] = ['extra1', 'extra2', 'extra3'];
-      const next = extras.find(e => !this.activeExtraChannels.has(e));
-      if (!next) return;
-      this.activeExtraChannels.add(next);
-      this.extraChannelRoles[next] = 'arp';
-      this.rerenderChannelsList();
-    });
+    this.bindAddChannel();
 
     // Presets submenu items — support both click and keyboard activation
     document.querySelectorAll('[data-preset-idx]').forEach(item => {
@@ -1232,7 +1354,7 @@ class App {
       });
     });
 
-    document.getElementById('gen-btn')!.addEventListener('click', () => this.runGenerator());
+    document.getElementById('gen-btn')!.addEventListener('click', () => this.makeAnother());
     document.getElementById('midi-connect')?.addEventListener('click', () => void this.connectMIDI());
     document.getElementById('midi-record')?.addEventListener('click', () => void this.toggleMidiRecord());
 
@@ -1341,8 +1463,6 @@ class App {
     genBpmLockBtn?.addEventListener('click', () => {
       this.bpmLocked = !this.bpmLocked;
       genBpmLockBtn.classList.toggle('active', this.bpmLocked);
-      genBpmLockBtn.style.background = this.bpmLocked ? '#c8a020' : '';
-      genBpmLockBtn.style.color = this.bpmLocked ? '#000' : '';
       genBpmLockBtn.setAttribute('aria-pressed', String(this.bpmLocked));
     });
 
@@ -1357,18 +1477,10 @@ class App {
       metroBtn.classList.toggle('active', this.metronomeOn);
       metroBtn.setAttribute('aria-pressed', String(this.metronomeOn));
       if (this.scheduler) this.scheduler.metronome = this.metronomeOn;
-      this.setStatus('ok', this.metronomeOn ? 'Metronome on — click on every beat.' : 'Metronome off.');
-    });
-    const loopBtn = document.getElementById('loop-btn') as HTMLButtonElement;
-    loopBtn?.addEventListener('click', () => {
-      this.loopEnabled = !this.loopEnabled;
-      loopBtn.classList.toggle('active', this.loopEnabled);
-      loopBtn.setAttribute('aria-pressed', String(this.loopEnabled));
-      if (this.scheduler) this.scheduler.loop = this.loopEnabled;
-      this.setStatus('ok', this.loopEnabled ? 'Loop ON — replays bars seamlessly.' : 'Loop OFF — infinite mode, generates new bars.');
+      this.setStatus('ok', this.metronomeOn ? 'Metronome on.' : 'Metronome off.');
     });
     this.downloadBtn.addEventListener('click', () => this.runDownload());
-    this.wavBtn.addEventListener('click',     () => void this.runWAVExport());
+    this.wavBtn.addEventListener('click',      () => void this.exportAudio('once'));
 
     this.seekSlider.addEventListener('mousedown',  () => { this.isDraggingSeek = true; });
     this.seekSlider.addEventListener('touchstart', () => { this.isDraggingSeek = true; }, { passive: true });
@@ -1503,8 +1615,8 @@ class App {
       const ctx = canvas.getContext('2d')!;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (this.lockedMotif.length === 0) {
-        ctx.fillStyle = '#444'; ctx.font = '9px sans-serif';
-        ctx.fillText('no motif', 4, 14); return;
+        ctx.fillStyle = '#999'; ctx.font = '10px sans-serif';
+        ctx.fillText('no hook yet', 4, 14); return;
       }
       const w = canvas.width / Math.max(this.lockedMotif.length, 4);
       this.lockedMotif.forEach((deg, i) => {
@@ -1526,7 +1638,8 @@ class App {
       const btn = document.createElement('button');
       btn.textContent = DEGREE_NAMES[i];
       btn.className = 'btn-sm';
-      btn.style.cssText = `min-width:20px;padding:1px 4px;font-size:11px;background:${DEGREE_COLORS[i]}22;border-color:${DEGREE_COLORS[i]}88`;
+      btn.setAttribute('aria-label', `Add step ${DEGREE_NAMES[i]} to the hook`);
+      btn.style.cssText = `background:${DEGREE_COLORS[i]}44;border-color:${DEGREE_COLORS[i]}`;
       btn.addEventListener('click', () => {
         if (this.lockedMotif.length >= 8) return;
         this.lockedMotif.push(i);
@@ -1534,8 +1647,6 @@ class App {
       });
       container.appendChild(btn);
     }
-
-    // motif-clear is now arch-clear (wired below after ARCHETYPES map)
 
     // Preset archetypes: one-click motif patterns
     const ARCHETYPES: Record<string, number[]> = {
@@ -1618,8 +1729,7 @@ class App {
     // Wire arch+arp randomize toggle
     const archRandBtn = document.getElementById('arch-rand-toggle') as HTMLButtonElement;
     const updateArchRandBtn = () => {
-      archRandBtn.style.opacity = this.randomizeArchAndArp ? '1' : '0.45';
-      archRandBtn.style.outline = this.randomizeArchAndArp ? '1px solid #aaa' : 'none';
+      archRandBtn.classList.toggle('active', this.randomizeArchAndArp);
       archRandBtn.setAttribute('aria-pressed', String(this.randomizeArchAndArp));
     };
     archRandBtn.addEventListener('click', () => {
@@ -1651,9 +1761,7 @@ class App {
     // Swing is a real toggle — lights up when active, removes swing when clicked again
     const swingBtn = document.getElementById('global-swing') as HTMLButtonElement;
     const updateSwingBtn = () => {
-      swingBtn.style.opacity  = this.swingActive ? '1'   : '0.55';
-      swingBtn.style.outline  = this.swingActive ? '1px solid #aaa' : 'none';
-      swingBtn.style.background = this.swingActive ? 'rgba(255,255,255,0.15)' : '';
+      swingBtn.classList.toggle('active', this.swingActive);
       swingBtn.setAttribute('aria-pressed', String(this.swingActive));
     };
     swingBtn.addEventListener('click', () => { this.globalSwing(); updateSwingBtn(); });
@@ -1664,12 +1772,8 @@ class App {
       if (!btn) return;
       btn.addEventListener('click', () => {
         action();
-        btn.style.outline   = '1px solid #aaa';
-        btn.style.background = 'rgba(255,255,255,0.15)';
-        setTimeout(() => {
-          btn.style.outline   = '';
-          btn.style.background = '';
-        }, 500);
+        btn.classList.add('active');
+        setTimeout(() => btn.classList.remove('active'), 400);
       });
     };
     flashBtn('global-compress',   () => this.globalCompress());
@@ -1681,8 +1785,8 @@ class App {
       for (const [id, mode] of Object.entries(steerButtons)) {
         const btn = document.getElementById(id) as HTMLButtonElement;
         const active = this.steeringMode === mode;
-        btn.style.opacity = active ? '1' : '0.45';
-        btn.style.outline = active ? '1px solid #aaa' : 'none';
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
       }
     };
     for (const [id, mode] of Object.entries(steerButtons)) {
@@ -1690,21 +1794,21 @@ class App {
         this.steeringMode = this.steeringMode === mode ? null : mode;
         updateSteerBtns();
         this.setStatus('ok', this.steeringMode
-          ? `Steering: ${this.steeringMode} — next Generate will apply this bias`
-          : 'Steering off — fully random generation');
+          ? `The next song will lean ${this.steeringMode}.`
+          : 'Steering off.');
       });
     }
+    this.refreshSteer = updateSteerBtns;
     updateSteerBtns();
 
     // Inspector + export buttons
     document.getElementById('copy-seed-btn')!.addEventListener('click', () => {
-      navigator.clipboard.writeText(String(this.lastSeed)).catch(() => {});
-      (document.getElementById('seed-input') as HTMLInputElement).value = String(this.lastSeed);
-      this.setStatus('ok', `Seed ${this.lastSeed} copied! Use it to reproduce this song.`);
+      if (!this.song.config) { this.setStatus('err', 'Make a song first.'); return; }
+      void this.copyText(String(this.lastSeed), `Seed ${this.lastSeed} copied. To share the whole song, use Share.`);
     });
-    document.getElementById('use-seed-btn')!.addEventListener('click', () => this.runGenerator());
+    document.getElementById('use-seed-btn')!.addEventListener('click', () => this.runGenerator({ useSeed: true }));
     (document.getElementById('seed-input') as HTMLInputElement).addEventListener('keydown', (e) => {
-      if ((e as KeyboardEvent).key === 'Enter') this.runGenerator();
+      if ((e as KeyboardEvent).key === 'Enter') this.runGenerator({ useSeed: true });
     });
   }
 
@@ -1725,7 +1829,7 @@ class App {
     const arrow = (v: number) => arrowMap.find(([k]) => k === v)?.[1] ?? (v > 0 ? `+${v}` : `${v}`);
     const motifStr = this.lastMotifIntervals.map(arrow).join(' ');
     (document.getElementById('seed-display') as HTMLElement).textContent = `seed: ${this.lastSeed}`;
-    (document.getElementById('motif-inspector') as HTMLElement).textContent = `motif: ${motifStr || '—'}`;
+    (document.getElementById('motif-inspector') as HTMLElement).textContent = `hook: ${motifStr || 'free'}`;
   }
 
   // ── Menu action dispatch ───────────────────────────────────────
@@ -1740,6 +1844,8 @@ class App {
       case 'quick-town':       this.quickGenerate({ mode:'mid',     bpm:110, scale:'major',            generateNoise:true  }); break;
       case 'quick-jazz':       this.quickGenerate({ mode:'mid',     bpm:105, scale:'dorian',           generateNoise:true  }); break;
       case 'quick-dream':      this.quickGenerate({ mode:'ambient', bpm:60,  scale:'wholeTone',        generateNoise:false }); break;
+      case 'open-code':        this.openShareModal(true); break;
+      case 'share':            this.openShareModal(false); break;
       case 'more-bars':        this.addMoreBars(16); break;
       case 'random-preset':    this.randomAndGenerate(); break;
       case 'show-faq':         this.faqModal.classList.add('open'); break;
@@ -1773,6 +1879,13 @@ class App {
       lockBtn?.addEventListener('click', () => {
         this.channelLocked[id] = !this.channelLocked[id];
         lockBtn.classList.toggle('active', !!this.channelLocked[id]);
+        lockBtn.setAttribute('aria-pressed', String(!!this.channelLocked[id]));
+      });
+      const lineBtn = document.getElementById(`volline-${id}`);
+      lineBtn?.addEventListener('click', () => {
+        const on = document.getElementById(`row-${id}`)!.classList.toggle('drawing-volume');
+        lineBtn.classList.toggle('active', on);
+        lineBtn.setAttribute('aria-pressed', String(on));
       });
       const volValEl = document.getElementById(`chvol-val-${id}`);
       if (volValEl) {
@@ -1795,12 +1908,10 @@ class App {
         const idx = parseInt(sf2SrcEl.value, 10);
         this.channelSF2Idx[id] = idx;
         this.sampler?.setChannelSF2(id, idx);
-        this.updateChannelInstrumentSelector(id);
+        this.updateChannelInstrumentSelector(id, true);
       });
       document.getElementById(`tr-up-${id}`)?.addEventListener('click',     () => this.transposeChannel(id, 1));
       document.getElementById(`tr-dn-${id}`)?.addEventListener('click',     () => this.transposeChannel(id, -1));
-      document.getElementById(`tr-oct-up-${id}`)?.addEventListener('click', () => this.transposeChannel(id, 12));
-      document.getElementById(`tr-oct-dn-${id}`)?.addEventListener('click', () => this.transposeChannel(id, -12));
       this.selects[id]?.addEventListener('change', e => {
         this.state.channels[id].presetIndex = parseInt((e.target as HTMLSelectElement).value, 10);
       });
@@ -1830,6 +1941,9 @@ class App {
   }
 
   private removeChannel(id: ChannelId) {
+    this.pushHistory();
+    if (this.soloedChannel === id) this.toggleSolo(id);
+    this.volAuto.clear(id);
     this.activeExtraChannels.delete(id);
     delete this.extraChannelRoles[id as keyof typeof this.extraChannelRoles];
     this.state.channels[id].notes = [];
@@ -1848,14 +1962,10 @@ class App {
   private rerenderChannelsList() {
     const list = document.getElementById('channels-list');
     if (!list) return;
-    const allAdded = this.activeExtraChannels.size >= 3;
     list.innerHTML = CHANNELS
       .filter(id => !['extra1','extra2','extra3'].includes(id) || this.activeExtraChannels.has(id))
       .map(id => this.renderChannelRow(id)).join('') +
-      `<div style="margin-top:6px;display:flex;gap:6px;align-items:center">
-        ${allAdded ? '' : `<button class="toolbar-btn" id="add-channel-btn" title="Add an extra instrument channel">+ Add Channel</button>`}
-        <span id="extra-ch-hint" style="font:10px Tahoma;color:var(--txt-dis)">${this.activeExtraChannels.size}/3 extra channels</span>
-      </div>`;
+      this.renderAddChannel();
     // Re-cache DOM refs for newly rendered channels
     for (const id of CHANNELS) {
       const canvas = document.getElementById(`canvas-${id}`) as HTMLCanvasElement;
@@ -1885,21 +1995,20 @@ class App {
     this.updateSF2List();
     // The rebuilt HTML starts blank — redraw the existing notes and restore toggle
     // states so adding a channel never appears to wipe the song.
-    this.updateAllCanvases();
+    this.watchCanvases();
     this.updateNoteCountBadges();
+    this.updateTransportButtons();
+    this.editingChannels.clear();
     for (const id of CHANNELS) {
+      const muted = this.state.channels[id].muted;
+      document.getElementById(`row-${id}`)?.classList.toggle('muted', muted);
+      if (this.muteBtns[id]) this.muteBtns[id].textContent = muted ? 'Unmute' : 'Mute';
+      this.soloBtns[id]?.classList.toggle('active', this.soloedChannel === id);
       this.muteBtns[id]?.classList.toggle('active', !!this.state.channels[id].muted);
       document.getElementById(`lock-${id}`)?.classList.toggle('active', !!this.channelLocked[id]);
       document.getElementById(`midi-arm-${id}`)?.classList.toggle('active', this.midiArmedChannels.has(id));
     }
-    document.getElementById('add-channel-btn')?.addEventListener('click', () => {
-      const extras: ChannelId[] = ['extra1', 'extra2', 'extra3'];
-      const next = extras.find(e => !this.activeExtraChannels.has(e));
-      if (!next) return;
-      this.activeExtraChannels.add(next);
-      this.extraChannelRoles[next] = 'arp';
-      this.rerenderChannelsList();
-    });
+    this.bindAddChannel();
   }
 
   // ── Dark mode ────────────────────────────────────────────────
@@ -1971,6 +2080,7 @@ class App {
     }
     this.state.duration *= scale;
     this.state.bpm = newBPM;
+    this.keepBeat();
     if (this.scheduler) { this.scheduler.stop(); this.state.isPlaying = false; }
     this.currentTime = 0;
     this.seekSlider.max   = String(this.state.duration);
@@ -1979,7 +2089,7 @@ class App {
     this.updateNoteCountBadges();
     this.updateTransportButtons();
     this.updateTimeDisplay(0);
-    this.setStatus('ok', `BPM changed to ${newBPM} -- notes rescaled. Hit play!`);
+    this.setStatus('ok', `Speed is now ${newBPM} BPM.`);
   }
 
   // ── Channel pan ───────────────────────────────────────────────
@@ -2002,10 +2112,15 @@ class App {
 
   private newProject() {
     const hasNotes = CHANNELS.some(id => this.state.channels[id].notes.length > 0);
-    if (hasNotes && !confirm('Start a new project? Your current work will be lost (unless saved).')) return;
+    if (hasNotes && !confirm('Start fresh? Your song stays on the shelf, but hand edits are lost unless you save a project.')) return;
+    this.stopPlayback();
     this.pushHistory();
-    this.state = makeDefaultState();
-    this.bpmInput.value = '--';
+    for (const id of CHANNELS) this.state.channels[id].notes = [];
+    this.state.duration = 0;
+    this.state.inputType = 'none';
+    this.volAuto.reset();
+    this.setSong(NO_SONG);
+    this.bpmInput.value = '';
     this.seekSlider.max   = '300';
     this.seekSlider.value = '0';
     this.updateAllCanvases();
@@ -2013,9 +2128,7 @@ class App {
     this.updateTransportButtons();
     this.updateTimeDisplay(0);
     this.currentTime = 0;
-    this.lastGenConfig = null;
-    this.updateSongTitle();
-    this.setStatus('ok', 'New project started!');
+    this.setStatus('ok', 'Fresh start! Pick a mood.');
   }
 
   private saveProject() {
@@ -2029,42 +2142,59 @@ class App {
       channels: {} as Record<string, NoteEvent[]>,
       channelPresets: {} as Record<string, number>,
       channelPans: {} as Record<string, number>,
+      channelVolumes: { ...this.channelVolValues },
+      channelFonts: {},
+      title: this.song.title,
+      code: this.song.code || undefined,
     };
     for (const id of CHANNELS) {
       project.channels[id]       = this.state.channels[id].notes;
       project.channelPresets![id] = this.state.channels[id].presetIndex;
       project.channelPans![id]    = this.channelPanValues[id];
+      project.channelFonts![id]   = this.loadedSF2s[this.channelSF2Idx[id] ?? 0]?.name ?? CHIP_FONT_NAME;
     }
-    const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a');
-    a.href = url; a.download = `bloopmaker_${Date.now()}.bloop`;
-    document.body.appendChild(a); a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    this.setStatus('ok', 'Project saved as .bloop file!');
+    this.saveFile(new TextEncoder().encode(JSON.stringify(project)), `${this.fileName()}.bloop`, 'application/json');
+    this.setStatus('ok', 'Project saved. Open it again from the File menu.');
   }
 
   private async loadProject(file: File) {
     try {
       const text = await file.text();
       const project: BloopProject = JSON.parse(text);
-      if (project.version !== 1 || !project.channels || !project.bpm) {
+      if (project.version !== 1 || !project.channels || !(project.bpm > 0) || !(project.duration >= 0)) {
         throw new Error('Invalid .bloop file format');
       }
+      const isNote = (n: NoteEvent) => [n?.time, n?.duration, n?.midi, n?.velocity].every(Number.isFinite);
+      this.stopPlayback();
       this.pushHistory();
       this.state.bpm      = project.bpm;
       this.state.duration = project.duration;
-      for (const id of CHANNELS) {
-        this.state.channels[id].notes = (project.channels[id] ?? []).map(n => ({ ...n }));
-        if (project.channelPresets?.[id] != null) {
-          this.state.channels[id].presetIndex = project.channelPresets[id];
-          this.selects[id].value = String(project.channelPresets[id]);
-        }
-        if (project.channelPans?.[id] != null) {
-          this.setChannelPan(id, project.channelPans[id]);
-        }
+      this.state.inputType = 'midi';
+      this.volAuto.reset();
+      for (const id of ['extra1', 'extra2', 'extra3'] as ChannelId[]) {
+        if (project.channels[id]?.length) this.activeExtraChannels.add(id);
       }
+      let missingFont = '';
+      for (const id of CHANNELS) {
+        this.state.channels[id].notes = (project.channels[id] ?? []).filter(isNote).map(n => ({ ...n }));
+        const fontName = project.channelFonts?.[id];
+        const font = this.loadedSF2s.findIndex(f => f.name === fontName);
+        if (font < 0) missingFont = fontName ?? 'its own soundfont';
+        // Without the original font, fall back to the closest built-in sound.
+        this.channelSF2Idx[id] = Math.max(0, font);
+        this.state.channels[id].presetIndex = font >= 0 ? project.channelPresets?.[id] ?? -1 : -1;
+        if (typeof project.channelPans?.[id] === 'number') this.channelPanValues[id] = Math.max(-1, Math.min(1, project.channelPans[id]));
+        if (typeof project.channelVolumes?.[id] === 'number') this.channelVolValues[id] = Math.max(0, Math.min(1, project.channelVolumes[id]));
+      }
+      this.sampler = null; // rebuilt on the next play with the loaded settings
+      const recipe = project.code ? decodeRecipe(project.code) : null;
+      this.setSong({
+        title: (typeof project.title === 'string' && project.title.trim().slice(0, 60)) || file.name.replace(/\.bloop$/i, ''),
+        config: recipe?.config ?? null,
+        scale: recipe ? generate(recipe.config).scaleType : null,
+        vibe: recipe?.vibe, sounds: recipe?.sounds, code: recipe ? project.code! : '', edited: true,
+      });
+      this.rerenderChannelsList();
       this.bpmInput.value   = String(Math.round(project.bpm));
       this.seekSlider.max   = String(project.duration);
       this.seekSlider.value = '0';
@@ -2073,7 +2203,7 @@ class App {
       this.updateTransportButtons();
       this.updateTimeDisplay(0);
       this.currentTime = 0;
-      this.setStatus('ok', `Loaded: ${file.name} -- ${Math.round(project.bpm)} BPM`);
+      this.setStatus('ok', missingFont ? `Opened ${file.name}. It used sounds from ${missingFont}, so I picked built-in ones.` : `Opened ${file.name}. Press play!`);
     } catch (err) {
       this.setStatus('err', `Failed to load project: ${(err as Error).message}`);
     }
@@ -2082,29 +2212,14 @@ class App {
 
   // ── Quick generate / add bars ─────────────────────────────────
 
-  private applyPreset(p: GenPreset) {
-    this.genMode = p.mode;
-    (document.getElementById('gen-bpm')   as HTMLInputElement).value = String(p.bpm);
-    (document.getElementById('gen-scale') as HTMLSelectElement).value = p.scale;
-    (document.getElementById('gen-noise') as HTMLInputElement).checked = p.generateNoise;
-    if (p.sparseness != null) {
-      const sparEl = document.getElementById('gen-sparseness') as HTMLInputElement;
-      sparEl.value = String(p.sparseness);
-      sparEl.setAttribute('aria-valuetext', `${Math.round(p.sparseness * 100)}%`);
-    }
-  }
+  private applyPreset(p: GenPreset) { this.quickGenerate(p, p.label); }
 
-  private quickGenerate(opts: Partial<GenConfig> & { mode: GenMode; bpm: number; scale: string; generateNoise: boolean }) {
-    this.genMode = opts.mode;
-    if (!this.bpmLocked) (document.getElementById('gen-bpm') as HTMLInputElement).value = String(opts.bpm);
-    (document.getElementById('gen-scale') as HTMLSelectElement).value = opts.scale;
-    (document.getElementById('gen-noise') as HTMLInputElement).checked = opts.generateNoise;
-    // Apply preset sparseness if provided, otherwise use mode default
-    const sparDefault = opts.sparseness ?? (opts.mode === 'ambient' ? 0.5 : opts.mode === 'battle' ? 0.1 : opts.mode === 'jazzy' ? 0.35 : opts.mode === 'funky' ? 0.25 : opts.mode === 'silly' ? 0.15 : opts.mode === 'weird' ? 0.40 : 0.4);
-    const sparEl = document.getElementById('gen-sparseness') as HTMLInputElement;
-    sparEl.value = String(sparDefault);
-    sparEl.setAttribute('aria-valuetext', `${Math.round(sparDefault * 100)}%`);
-    this.runGenerator();
+  private quickGenerate(p: Omit<GenPreset, 'label'>, name?: string) {
+    this.setVibe(undefined);
+    this.genMode = p.mode;
+    const defaults: Partial<Record<GenMode, number>> = { ambient: 0.5, battle: 0.1, jazzy: 0.35, funky: 0.25, silly: 0.15 };
+    this.setControls({ bpm: p.bpm, scale: p.scale, drums: p.generateNoise, sparseness: p.sparseness ?? defaults[p.mode] ?? 0.4 });
+    this.runGenerator({ sounds: soundsForMode(p.mode), note: name });
   }
 
   private randomAndGenerate() {
@@ -2143,33 +2258,46 @@ class App {
       if (archSel) archSel.value = '';
     }
 
-    // Bias toward low BPM — presets under 90 bpm get 5x weight, 90-110 get 2x, 110+ get 0.5x
-    const weights = GEN_PRESETS.map(p => p.bpm < 90 ? 5 : p.bpm < 110 ? 2 : 0.5);
+    // Lean toward calmer presets, which would otherwise be outnumbered by fast ones.
+    const weights = GEN_PRESETS.map(p => p.bpm < 90 ? 2 : p.bpm < 110 ? 1.5 : 1);
     const total = weights.reduce((a, b) => a + b, 0);
     let r = Math.random() * total;
     for (let i = 0; i < GEN_PRESETS.length; i++) {
       r -= weights[i];
-      if (r <= 0) { this.quickGenerate(GEN_PRESETS[i]); return; }
+      if (r <= 0) { this.quickGenerate(GEN_PRESETS[i], GEN_PRESETS[i].label); return; }
     }
-    this.quickGenerate(GEN_PRESETS[GEN_PRESETS.length - 1]);
+    this.applyPreset(GEN_PRESETS[GEN_PRESETS.length - 1]);
   }
 
   private addMoreBars(bars = 16) {
     if (this.demoGate('Adding more bars')) return;
-    if (!this.lastGenConfig) { this.setStatus('err', 'Generate something first!'); return; }
+    if (!this.song.config) { this.setStatus('err', 'Make a song first, then I can add to it.'); return; }
     this.pushHistory();
-    const extra = generate({ ...this.lastGenConfig, bars });
-    const offset = this.state.duration;
-    for (const id of CHANNELS) {
-      const shifted = extra.channels[id].map(n => ({ ...n, time: n.time + offset }));
-      this.state.channels[id].notes.push(...shifted);
-    }
-    this.state.duration += extra.duration;
+    this.appendBars(bars);
     this.seekSlider.max = String(this.state.duration);
     this.scheduler?.extendDuration(this.state.duration);
     this.updateAllCanvases();
     this.updateNoteCountBadges();
-    this.setStatus('ok', `Added ${bars} more bars!`);
+    this.setStatus('ok', `Added ${bars} more bars.`);
+  }
+
+  /** More of the same song: same chords, hook, key and exact tempo, with freshly played notes. */
+  private appendBars(bars: number) {
+    if (!this.song.config) return;
+    const extra = generate({ ...this.song.config, bars, take: this.nextTake(), fixedBpm: this.state.bpm });
+    const offset = this.state.duration;
+    for (const id of CHANNELS) {
+      if (this.channelLocked[id]) continue;
+      this.state.channels[id].notes.push(...extra.channels[id].map(n => ({ ...n, time: n.time + offset })));
+    }
+    this.state.duration += extra.duration;
+    this.volAuto.setDuration(this.state.duration);
+  }
+
+  /** Always a take number this song has not used yet. */
+  private nextTake(): number {
+    this.takeCount = Math.max(this.takeCount, this.song.config?.take ?? 0) + 1;
+    return this.takeCount;
   }
 
   private triggerBloopEasterEgg() {
@@ -2242,34 +2370,6 @@ class App {
 
   // ── Helpers ──────────────────────────────────────────────────
 
-  private generateSongTitle(): string {
-    const ADJ  = ['Cosmic','Dizzy','Frozen','Glowing','Haunted','Jiggly','Lazy','Mega','Noodle','Puffy','Squishy','Tiny','Wiggly','Zesty','Bouncy','Chunky','Fluffy','Goofy','Lumpy','Wobbly'];
-    const NOUN = ['Bloop','Bonk','Boop','Chomp','Clonk','Donk','Florp','Gloop','Honk','Mlem','Plonk','Skronk','Splat','Squonk','Thwump','Toot','Whump','Wonk','Zorp','Bworp'];
-    const TYPE = ['Ballad','Banger','Ditty','Groove','Jam','March','Polka','Riff','Sonata','Theme','Tune','Waltz','Anthem','Lullaby','Opus'];
-    const SUFF = ['','','','in Space','Forever','No. 7','Deluxe','Reprise','(Sad Version)','ft. Goose','for Piano','Extreme','2000'];
-    const pick = <T>(arr: T[]) => arr[Math.floor(Math.random() * arr.length)];
-    const title = `${pick(ADJ)} ${pick(NOUN)} ${pick(TYPE)}`;
-    const suff  = pick(SUFF);
-    return suff ? `${title} ${suff}` : title;
-  }
-
-  private updateSongTitle() {
-    this.currentSongTitle = this.generateSongTitle();
-    this.sillyPrefix = this.generateSillyPrefix();
-    const el = document.getElementById('song-subtitle');
-    if (el) el.textContent = this.currentSongTitle;
-  }
-
-  private generateSillyPrefix(): string {
-    const WORDS = [
-      'bloop','bonk','boop','wiggly','squishy','chunky','fluffy','goopy','jiggly','wobbly',
-      'bouncy','lumpy','noodly','ploppy','gloopy','squelchy','funky','wriggly','sloshy','zippy',
-      'snorky','doinky','blorp','zappy','chompy','flubby','warply','bibble','splorp','gonky',
-      'yoinkle','blobby','twisty','gurgly','flappy','snappy','zoinky','munchie','plonky','durpy',
-    ];
-    return WORDS[Math.floor(Math.random() * WORDS.length)];
-  }
-
   // Onboarding tour: a sequence of steps that spotlight a UI element with a
   // tooltip + Next/Back/Skip. Auto-shows once on first visit (localStorage),
   // replayable from Help. Closable at any time.
@@ -2277,12 +2377,13 @@ class App {
     document.getElementById('tour-overlay')?.remove();
 
     const steps: { sel: string; title: string; body: string }[] = [
-      { sel: '#sf2-drop',      title: '1. Drop a Soundfont', body: 'Drag a free .sf2 file here so you can hear sound. Search “GeneralUser GS sf2”. Without one you can still generate and export MIDI.' },
-      { sel: '#gen-btn',       title: '2. Generate a Song',  body: 'Pick a Preset or set Mode / BPM / Key, then hit Generate! to write an original song from music-theory rules — no AI.' },
-      { sel: '#play-btn',      title: '3. Press Play',       body: 'Play, pause, loop, and turn on the metronome here. Or press Space anytime.' },
-      { sel: '#channels-list', title: '4. Shape the Channels', body: 'Each instrument is a channel. Regen one, mute/solo, open the Piano Roll to edit notes, or Arm a channel to record your MIDI keyboard.' },
-      { sel: '#download-btn',  title: '5. Export',           body: 'Save MIDI for any DAW, or Save WAV to render audio with your soundfont. That’s it — have fun!' },
-    ];
+      { sel: '.vibe-grid',  title: 'Pick a mood', body: 'One click writes a new song and plays it.' },
+      { sel: '.go-row',     title: 'Or let me pick', body: 'Surprise me chooses everything. Every song is different.' },
+      { sel: '.song-card',  title: 'Nudge it', body: 'Keep the song but make it happier, faster or calmer. Star the good ones so they stay on your shelf.' },
+      { sel: '#channels-list', title: 'Change one part', body: 'Mute an instrument, swap its sound, or press New take to rewrite only that part.' },
+      { sel: '.player',     title: 'Listen and save', body: 'Play, pause and save from here. Loop for a game repeats with no gap.' },
+      { sel: '.view-switch', title: 'Want more?', body: 'The Studio has every control: scales, hooks, note tools, recording and your own sounds.' },
+    ].filter(step => (document.querySelector(step.sel) as HTMLElement | null)?.offsetParent !== null || step.sel === '.player');
 
     const overlay = document.createElement('div');
     overlay.id = 'tour-overlay';
@@ -2323,7 +2424,7 @@ class App {
       nextBtn.textContent = i === steps.length - 1 ? 'Done' : 'Next';
 
       if (target) {
-        target.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        target.scrollIntoView({ block: 'center', behavior: 'instant' });
         const r = target.getBoundingClientRect();
         const pad = 6;
         spotlight.style.display = 'block';
@@ -2373,58 +2474,79 @@ class App {
 
   // ── Undo/Redo ─────────────────────────────────────────────────
 
-  private pushHistory() {
-    this.history.splice(this.historyIndex + 1);
-    const snapshot: HistoryEntry = {
-      channels: {} as Record<ChannelId, NoteEvent[]>,
+  private snapshot(): HistoryEntry {
+    const copy = <T>(read: (id: ChannelId) => T) => Object.fromEntries(CHANNELS.map(id => [id, read(id)])) as Record<ChannelId, T>;
+    return {
+      channels: copy(id => this.state.channels[id].notes.map(n => ({ ...n }))),
+      presets: copy(id => this.state.channels[id].presetIndex),
       duration: this.state.duration,
       bpm: this.state.bpm,
+      song: this.song,
     };
-    for (const id of CHANNELS) snapshot.channels[id] = [...this.state.channels[id].notes];
-    this.history.push(snapshot);
-    if (this.history.length > this.MAX_HISTORY) this.history.shift();
-    this.historyIndex = this.history.length - 1;
+  }
+
+  /** Call before changing notes. Everything except making a new song counts as a hand edit. */
+  private pushHistory(edit = true) {
+    this.undoStack.push(this.snapshot());
+    if (this.undoStack.length > this.MAX_HISTORY) this.undoStack.shift();
+    this.redoStack = [];
+    if (edit && this.song.title) this.song = { ...this.song, edited: true };
     this.updateHistoryButtons();
   }
 
   private undo() {
-    if (this.historyIndex <= 0) return;
-    this.historyIndex--;
-    this.restoreHistoryEntry(this.history[this.historyIndex]);
+    const entry = this.undoStack.pop();
+    if (!entry) return;
+    this.redoStack.push(this.snapshot());
+    this.restoreHistoryEntry(entry);
   }
 
   private redo() {
-    if (this.historyIndex >= this.history.length - 1) return;
-    this.historyIndex++;
-    this.restoreHistoryEntry(this.history[this.historyIndex]);
+    const entry = this.redoStack.pop();
+    if (!entry) return;
+    this.undoStack.push(this.snapshot());
+    this.restoreHistoryEntry(entry);
   }
 
   private restoreHistoryEntry(entry: HistoryEntry) {
-    for (const id of CHANNELS) this.state.channels[id].notes = [...entry.channels[id]];
+    const otherSong = entry.song.config !== this.song.config || entry.song.title !== this.song.title;
+    const newTiming = entry.duration !== this.state.duration || entry.bpm !== this.state.bpm;
+    const wasPlaying = this.state.isPlaying;
+    if (newTiming) this.stopPlayback();
+    for (const id of CHANNELS) {
+      this.state.channels[id].notes = entry.channels[id];
+      // Going back to another song brings its sounds along. Undoing an edit leaves sounds alone.
+      if (otherSong && (this.channelSF2Idx[id] ?? 0) === 0) this.setPreset(id, entry.presets[id]);
+    }
     this.state.duration = entry.duration;
     this.state.bpm = entry.bpm;
+    this.volAuto.setDuration(entry.duration);
+    this.setSong(entry.song);
     this.bpmInput.value = String(Math.round(entry.bpm));
     this.seekSlider.max = String(entry.duration);
     this.updateAllCanvases();
     this.updateNoteCountBadges();
     this.updateTransportButtons();
     this.updateHistoryButtons();
+    this.updateTimeDisplay(this.currentTime);
+    if (newTiming && wasPlaying && entry.duration > 0) void this.startPlayback();
   }
 
   private updateHistoryButtons() {
-    this.undoBtn.disabled = this.historyIndex <= 0;
-    this.redoBtn.disabled = this.historyIndex >= this.history.length - 1;
+    this.undoBtn.disabled = this.undoStack.length === 0;
+    this.redoBtn.disabled = this.redoStack.length === 0;
   }
 
   // ── Generator ────────────────────────────────────────────────
 
-  private runGenerator() {
-    const key           = parseInt((document.getElementById('gen-key')   as HTMLInputElement).value, 10);
+  private runGenerator(opts: { useSeed?: boolean; vibe?: Vibe; sounds?: SoundSet; note?: string } = {}) {
+    const keyChoice     = (document.getElementById('gen-key') as HTMLSelectElement).value;
+    const key           = keyChoice === 'any' ? Math.floor(Math.random() * 12) : parseInt(keyChoice, 10);
     const bpm           = parseInt((document.getElementById('gen-bpm')   as HTMLInputElement).value, 10) || 130;
     let   bars          = parseInt((document.getElementById('gen-bars')  as HTMLInputElement).value, 10) || 32;
     const scaleRaw      = (document.getElementById('gen-scale') as HTMLSelectElement).value as ScaleType | '';
-    const generateNoise = (document.getElementById('gen-noise') as HTMLInputElement).checked;
 
+    bars = Math.max(4, Math.min(128, bars));
     // Demo: cap song length.
     if (IS_DEMO && bars > DEMO_MAX_BARS) bars = DEMO_MAX_BARS;
 
@@ -2511,55 +2633,75 @@ class App {
       (document.getElementById('gen-noise') as HTMLInputElement).checked = false;
     }
 
-    const config: GenConfig = { mode: this.genMode, key, octave: 4, bars, bpm: steeredBpm, scaleType: steeredScale, generateNoise: this.steeringMode === 'cinematic' ? false : generateNoise, sparseness: steeredSparseness, channelSparseness, channelStyles: steeredChannelStyles, motifSeed: this.lockedMotif.length > 0 ? [...this.lockedMotif] : undefined, arpStyle: this.arpStyleOverride, seed: this.readSeedInput(),
+    const config: GenConfig = { mode: this.genMode, key, octave: 4, bars, bpm: Math.max(40, Math.min(220, steeredBpm)), scaleType: steeredScale, generateNoise: (document.getElementById('gen-noise') as HTMLInputElement).checked, sparseness: steeredSparseness, channelSparseness, channelStyles: steeredChannelStyles, motifSeed: this.lockedMotif.length > 0 ? [...this.lockedMotif] : undefined, arpStyle: this.arpStyleOverride, seed: opts.useSeed ? this.readSeedInput() : undefined,
       extraChannelRoles: Object.fromEntries(
         (['extra1','extra2','extra3'] as ChannelId[])
           .filter(id => this.activeExtraChannels.has(id))
           .map(id => [id, this.extraChannelRoles[id] ?? 'arp'])
       ) as { extra1?: string; extra2?: string; extra3?: string },
     };
-    this.lastGenConfig = config;
-    this.setStatus('busy', `Generating ${bars} bars...`);
+    this.makeSong(config, { vibe: opts.vibe?.id, sounds: opts.sounds, note: opts.note });
+  }
 
-    setTimeout(() => {
-      try {
-        this.pushHistory();
-        const result = generate(config);
-        this.applyResult(result.channels, result.duration, result.bpm);
-        // Apply energy curve scaling
-        if (this.energyCurve.length === 20) {
-          const barDur = (60 / result.bpm) * 4;
-          for (const id of CHANNELS) {
-            this.state.channels[id].notes = this.state.channels[id].notes.map(n => {
-              const barIdx = Math.floor(n.time / barDur);
-              const mult = this.getEnergyMultiplier(barIdx, bars);
-              return { ...n, velocity: Math.max(1, Math.min(127, Math.round(n.velocity * mult))) };
-            });
-          }
-        }
-        if ((document.getElementById('auto-humanize') as HTMLInputElement | null)?.checked) {
-          this.applyHumanize();
-        }
-        this.state.inputType = 'generated';
-        this.lastSeed = result.seed;
-        this.lastMotifIntervals = result.motifIntervals;
-        this.updateInspector();
-        this.updateSongTitle();
-        const metricTag = result.metricMod ? ' — 2× chorus' : '';
-        this.setStatus('ok', `Generated! ${bars} bars — ${NOTE_NAMES[key]} — ${Math.round(result.bpm)} BPM — seed: ${result.seed}${metricTag}`);
-      } catch (err) {
-        this.setStatus('err', `Generator error: ${(err as Error).message}`);
-        console.error(err);
-      }
-    }, 10);
+  private skippable: { code: string; at: number } | null = null;
+
+  /** Turn a config into the current song, and play it. */
+  private makeSong(config: GenConfig, opts: { title?: string; vibe?: string; sounds?: SoundSet; note?: string; play?: boolean; ignoreLocks?: boolean; keepPlace?: boolean } = {}) {
+    // A changed song carries on from the same spot, so you hear the difference.
+    const place = opts.keepPlace && this.state.isPlaying && this.state.duration > 0 ? this.currentTime / this.state.duration : 0;
+    let result: ReturnType<typeof generate>;
+    try { result = generate(config); }
+    catch (err) {
+      this.setStatus('err', `That one did not work out: ${(err as Error).message}`);
+      console.error(err);
+      return;
+    }
+    this.stopPlayback();
+    this.pushHistory(false);
+    if (opts.ignoreLocks) for (const id of CHANNELS) this.setLock(id, false);
+    this.volAuto.reset();
+    this.applyResult(result.channels, result.duration, result.bpm);
+    this.state.inputType = 'generated';
+    this.lastSeed = result.seed;
+    this.lastMotifIntervals = result.motifIntervals;
+    this.takeCount = 0;
+
+    const full = { ...config, seed: result.seed };
+    const title = opts.title ?? songTitle();
+    const sounds = opts.sounds ?? this.song.sounds;
+    if (sounds) this.applySounds(sounds);
+    const code = encodeRecipe({ config: full, title, vibe: opts.vibe, sounds });
+    // Locked instruments still hold notes from an earlier song, which a code cannot describe.
+    const edited = CHANNELS.some(id => this.channelLocked[id]);
+    this.setSong({ title, vibe: opts.vibe, config: full, scale: result.scaleType, sounds, code, edited });
+    // Songs skipped within a few seconds do not fill up the shelf.
+    if (this.skippable && performance.now() - this.skippable.at < 4000 && !this.shelf.isStarred(this.skippable.code)) this.shelf.remove(this.skippable.code);
+    this.skippable = this.shelf.has(code) ? null : { code, at: performance.now() };
+    this.shelf.add({ code, title, vibe: opts.vibe });
+    this.renderShelf();
+    this.updateInspector();
+    this.updateTransportButtons();
+    this.setStatus('ok', opts.note ? `${opts.note}: "${title}".` : `Here is "${title}". Not it? Make another!`);
+    if (opts.play !== false) {
+      if (place > 0) this.seekTo(place * this.state.duration);
+      void this.startPlayback();
+    }
+    if (!opts.keepPlace) this.showSong();
+  }
+
+  /** On a phone the new song would be below the screen, so bring it up. */
+  private showSong() {
+    if (!matchMedia('(max-width: 680px)').matches) return;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    document.querySelector('.go-row')!.scrollIntoView({ block: 'start', behavior: calm ? 'instant' : 'smooth' });
   }
 
   private regenChannel(id: ChannelId) {
     if (this.channelLocked[id]) return;
-    if (!this.lastGenConfig) return;
+    if (!this.song.config) return;
     this.pushHistory();
     const beatDur = 60 / this.state.bpm;
-    const bars = Math.max(this.lastGenConfig.bars, Math.ceil(this.state.duration / (beatDur * 4)));
+    const bars = Math.max(1, Math.ceil(this.state.duration / (beatDur * 4) - 0.01));
     const chSparse = this.channelSparseValues[id] ?? 0;
     // Force all other channels maximally sparse so only the target channel generates.
     // Pass the original seed so chord progressions, motif shape, and arrangement
@@ -2572,12 +2714,17 @@ class App {
       pulse3: id === 'pulse3' ? chSparse : 1,
       pad:    id === 'pad'    ? chSparse : 1,
     };
-    const result = generate({ ...this.lastGenConfig, bars, sparseness: 0, channelSparseness, seed: this.lastSeed });
+    const extraChannelRoles = id.startsWith('extra') ? { [id]: this.extraChannelRoles[id] ?? 'arp' } : undefined;
+    const channelStyles = { ...this.song.config.channelStyles, ...(this.channelStyle[id] ? { [id]: this.channelStyle[id] } : {}) };
+    const result = generate({
+      ...this.song.config, bars, sparseness: 0, channelSparseness, channelStyles, extraChannelRoles,
+      generateNoise: id === 'noise' || this.song.config.generateNoise, take: this.nextTake(), fixedBpm: this.state.bpm,
+    });
     this.state.channels[id].notes = result.channels[id];
-    this.drawPianoRoll(id, this.currentTime);
-    const c = result.channels[id].length;
-    if (this.noteCountEls[id]) this.noteCountEls[id].textContent = `${c} note${c !== 1 ? 's' : ''}`;
-    this.setStatus('ok', `Regenned ${id} — same key, scale, and progressions as the original song`);
+    this.updateAllCanvases();
+    this.updateNoteCountBadges();
+    this.updateTransportButtons();
+    this.setStatus('ok', `New ${CHANNEL_META[id].label.toLowerCase()} part. Undo brings the old one back.`);
   }
 
   // ── Humanize ─────────────────────────────────────────────────
@@ -2757,7 +2904,7 @@ class App {
       });
     }
     this.updateAllCanvases();
-    this.setStatus('ok', this.swingActive ? 'Swing ON — off-beat notes shifted +30ms' : 'Swing OFF — timing restored');
+    this.setStatus('ok', this.swingActive ? 'Off-beat notes nudged 30 ms later.' : 'Off-beat notes are back in place.');
   }
 
   private globalCompress() {
@@ -2775,7 +2922,7 @@ class App {
       }));
     }
     this.updateAllCanvases();
-    this.setStatus('ok', 'Compressed — velocities narrowed toward average');
+    this.setStatus('ok', 'Loud and quiet notes are closer together now.');
   }
 
   private globalSwell() {
@@ -2792,7 +2939,7 @@ class App {
       });
     }
     this.updateAllCanvases();
-    this.setStatus('ok', 'Swell applied — quiet start, loud end');
+    this.setStatus('ok', 'Quiet start, loud end.');
   }
 
   private globalTimeStretch(factor: number, label: string) {
@@ -2810,7 +2957,7 @@ class App {
     if (this.seekSlider) this.seekSlider.max = String(this.state.duration);
     this.scheduler?.extendDuration(this.state.duration);
     this.updateAllCanvases();
-    this.setStatus('ok', `${label} — all timings ${factor < 1 ? 'halved' : 'doubled'}`);
+    this.setStatus('ok', `${label}: the song is ${factor < 1 ? 'half' : 'twice'} as long now.`);
   }
 
   // Snap every note's start time to the grid chosen in the Quantize dropdown
@@ -2839,7 +2986,7 @@ class App {
     this.state.channels[id].notes = this.state.channels[id].notes.map(n => ({
       ...n, midi: Math.max(0, Math.min(127, n.midi + semitones)),
     }));
-    this.drawPianoRoll(id, this.currentTime);
+    this.drawPianoRoll(id);
   }
 
   // ── Piano roll editor ─────────────────────────────────────────
@@ -2849,7 +2996,6 @@ class App {
     const btn    = this.editBtns[id];
     if (this.editingChannels.has(id)) {
       this.editingChannels.delete(id);
-      canvas.height = 52;
       canvas.classList.remove('editing');
       btn.classList.remove('active');
       canvas.style.cursor = 'ew-resize';
@@ -2858,7 +3004,6 @@ class App {
       this.pianoRollZoom.delete(id);
     } else {
       this.editingChannels.add(id);
-      canvas.height = 200;
       canvas.classList.add('editing');
       btn.classList.add('active');
       canvas.style.cursor = 'crosshair';
@@ -2882,12 +3027,12 @@ class App {
         if (newEnd - newStart < minSpan) newEnd = Math.min(duration, newStart + minSpan);
         if (newStart === 0 && newEnd === duration) this.pianoRollZoom.delete(id);
         else this.pianoRollZoom.set(id, { start: newStart, end: newEnd });
-        this.drawPianoRoll(id, this.currentTime);
+        this.drawPianoRoll(id);
       };
       (canvas as any)._wheelHandler = wheelHandler;
       canvas.addEventListener('wheel', wheelHandler, { passive: false });
     }
-    this.drawPianoRoll(id, this.currentTime);
+    this.drawPianoRoll(id);
   }
 
   private handleCanvasMouseDown(id: ChannelId, e: MouseEvent) {
@@ -2899,14 +3044,15 @@ class App {
     const range    = this.channelPitchRanges.get(id);
     if (!duration || !range) return;
 
-    const KW = 20; // piano key strip width in canvas pixels (matches drawPianoRoll)
+    const KW = 20; // piano key strip width (matches drawPianoRoll)
     const { lo, hi } = range;
-    const W = canvas.width, H = canvas.height;
+    const { width: W, height: H } = rect;
     // Click inside the piano key strip → preview that pitch
+    this.ensureSampler();
     if (xNorm * W < KW && this.sampler) {
-      const clickMidi = Math.round(lo + (1 - yNorm) * (hi - lo + 1));
+      const clickMidi = Math.min(hi, Math.floor(lo + (1 - yNorm) * (hi - lo + 1)));
       if (clickMidi >= 0 && clickMidi <= 127) {
-        this.sampler.playNote(this.state.channels[id].presetIndex, clickMidi, 100, 0, 0.4, id);
+        this.sampler.playNote(this.state.channels[id].presetIndex, clickMidi, 100, this.audioCtx?.currentTime ?? 0, 0.4, id);
       }
       return;
     }
@@ -2917,6 +3063,7 @@ class App {
     const viewSpan  = viewEnd - viewStart;
 
     const noteH  = Math.max(2, H / (hi - lo + 1));
+    const slack  = noteH < 4 ? 1 : 0; // very thin rows are hard to hit exactly
     const notes  = this.state.channels[id].notes;
     const beatDur  = 60 / this.state.bpm;
     const snapUnit = beatDur * 0.25;
@@ -2929,14 +3076,14 @@ class App {
       const nx2 = timeToX(n.time + n.duration);
       const ny  = H - ((n.midi - lo + 1) / (hi - lo + 1)) * H;
       const cx  = xNorm * W, cy = yNorm * H;
-      return cx >= nx1 - 1 && cx <= nx2 + 1 && Math.abs(cy - ny) <= noteH / 2 + 2;
+      return cx >= nx1 - 1 && cx <= nx2 + 1 && cy >= ny - slack && cy < ny + noteH + slack;
     });
 
     if (hitIdx >= 0) {
       // Click existing note → delete it
       this.pushHistory();
       notes.splice(hitIdx, 1);
-      this.drawPianoRoll(id, this.currentTime);
+      this.drawPianoRoll(id);
       this.updateNoteCountBadges();
       this.updateTransportButtons();
       return;
@@ -2945,19 +3092,19 @@ class App {
     // Click empty space → start drag to create note
     const clickTime = viewStart + xNorm * viewSpan;
     const noteTime  = Math.max(0, Math.round(clickTime / snapUnit) * snapUnit);
-    const clickMidi = Math.round(lo + (1 - yNorm) * (hi - lo + 1));
+    const clickMidi = Math.min(hi, Math.floor(lo + (1 - yNorm) * (hi - lo + 1)));
     if (clickMidi < 0 || clickMidi > 127) return;
 
     this.pushHistory();
     const newNote = { time: noteTime, duration: snapUnit, midi: clickMidi, velocity: 90 };
     notes.push(newNote);
     notes.sort((a, b) => a.time - b.time);
-    this.drawPianoRoll(id, this.currentTime);
+    this.drawPianoRoll(id);
 
     // Preview the placed note through the sampler
     if (this.sampler) {
       const previewDur = Math.max(0.12, snapUnit);
-      this.sampler.playNote(this.state.channels[id].presetIndex, clickMidi, 90, 0, previewDur, id);
+      this.sampler.playNote(this.state.channels[id].presetIndex, clickMidi, 90, this.audioCtx?.currentTime ?? 0, previewDur, id);
     }
 
     const onMove = (me: MouseEvent) => {
@@ -2966,7 +3113,7 @@ class App {
       const dragTime = Math.max(0, viewStart + xN2 * viewSpan);
       const rawDur   = dragTime - noteTime;
       newNote.duration = Math.max(snapUnit, Math.round(rawDur / snapUnit) * snapUnit);
-      this.drawPianoRoll(id, this.currentTime);
+      this.drawPianoRoll(id);
     };
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
@@ -2988,9 +3135,14 @@ class App {
       const result = processMIDI(buf);
       this.midiFileNameEl.textContent = file.name;
       this.midiDropZone.classList.add('loaded');
-      this.pushHistory();
+      this.stopPlayback();
+      this.pushHistory(false);
+      this.volAuto.reset();
       this.applyResult(result.channels, result.duration, result.bpm);
       this.state.inputType = 'midi';
+      this.setVibe(undefined);
+      this.setSong({ ...NO_SONG, title: file.name.replace(/\.midi?$/i, '').slice(0, 60) || 'Imported song' });
+      this.updateTransportButtons();
       this.midiLoaded = true;
       this.scrambleBtn.disabled = false;
       this.setStatus('ok', `Loaded: ${file.name} -- ${Math.round(result.bpm)} BPM -- ${this.formatTime(result.duration)}`);
@@ -3007,7 +3159,7 @@ class App {
     const variation = parseFloat((document.getElementById('sc-variation') as HTMLInputElement).value);
     const scaleSnap = (document.getElementById('sc-snap') as HTMLInputElement).checked;
     const scaleType = (document.getElementById('sc-scale') as HTMLSelectElement).value as ScaleType;
-    const key       = parseInt((document.getElementById('gen-key') as HTMLInputElement).value, 10);
+    const key       = this.songKey();
 
     const cfg: ScramblerConfig = { transposeSteps: transpose, variationLevel: variation, scaleSnap, scaleRoot: key, scaleType };
     const original = {} as Record<ChannelId, NoteEvent[]>;
@@ -3037,32 +3189,23 @@ class App {
 
       // Full version: append to the loaded fonts list. Demo: only 1 font at a time,
       // so replace any existing font instead of stacking them.
-      if (IS_DEMO) this.loadedSF2s = [{ name: file.name, sf2 }];
+      if (IS_DEMO) { this.stopPlayback(); this.sampler = null; this.loadedSF2s = [this.loadedSF2s[0], { name: file.name, sf2 }]; }
       else this.loadedSF2s.push({ name: file.name, sf2 });
       const sf2Idx = this.loadedSF2s.length - 1;
-      this.state.sf2 = this.loadedSF2s[0].sf2; // primary SF2
 
       setTimeout(() => { sfWrap.classList.remove('visible'); sfProg.style.width = '0%'; }, 600);
-      this.sf2StatusEl.textContent = `${this.loadedSF2s.length} font(s) loaded — ${sf2.presets.length} presets in ${file.name}`;
+      this.sf2StatusEl.textContent = `${file.name} is ready, with ${sf2.presets.length} sounds.`;
       this.sf2StatusEl.classList.add('loaded');
       this.sf2DropZone.classList.add('loaded');
 
-      this.ensureAudioContext();
-      if (this.audioCtx) {
-        if (!this.sampler) {
-          this.sampler = new SF2Sampler(this.audioCtx, sf2);
-        } else {
-          this.sampler.addSF2(sf2);
-        }
-        this.oscAnalyser = this.sampler.getAnalyser();
-        this.applyChannelVolumes();
-        this.applyAllPans();
+      this.sampler?.addSF2(sf2);
+      // Someone who loads a soundfont wants to hear it, so every instrument moves over.
+      for (const id of CHANNELS) {
+        this.channelSF2Idx[id] = sf2Idx;
+        this.sampler?.setChannelSF2(id, sf2Idx);
       }
-
-      this.populateInstrumentSelectors();
+      this.populateInstrumentSelectors(true);
       this.updateSF2List();
-      this.sf2RandomBtn.disabled = false;
-      this.wavBtn.disabled = false;
       this.updateTransportButtons();
     } catch (err) {
       sfWrap.classList.remove('visible');
@@ -3074,16 +3217,17 @@ class App {
 
   private updateSF2List(): void {
     if (!this.sf2ListEl) return;
-    if (this.loadedSF2s.length === 0) { this.sf2ListEl.innerHTML = ''; return; }
-    this.sf2ListEl.innerHTML = this.loadedSF2s.map((f, i) =>
-      `<div style="display:flex;align-items:center;gap:4px;margin-bottom:2px;min-width:0"><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:1px 4px;background:var(--btn-hi1);border:1px solid var(--b-btn);border-radius:3px;cursor:pointer" title="${f.name} — click to remove" data-sf2-remove="${i}">SF${i + 1}: ${f.name.replace(/\.sf2$/i, '')} (${f.sf2.presets.length})</span></div>`
-    ).join('');
-    this.sf2ListEl.querySelectorAll('[data-sf2-remove]').forEach(el => {
-      el.addEventListener('click', () => {
-        const idx = parseInt((el as HTMLElement).dataset.sf2Remove!, 10);
-        this.removeSF2(idx);
-      });
-    });
+    this.sf2ListEl.replaceChildren(...this.loadedSF2s.slice(1).map((f, i) => {
+      const row = document.createElement('div');
+      const name = document.createElement('span');
+      name.textContent = f.name;
+      const remove = document.createElement('button');
+      remove.className = 'btn-sm';
+      remove.textContent = 'Remove';
+      remove.addEventListener('click', () => this.removeSF2(i + 1));
+      row.append(name, remove);
+      return row;
+    }));
     // Update per-channel SF2 pickers
     for (const id of CHANNELS) {
       const sel = document.getElementById(`sf2-src-${id}`) as HTMLSelectElement;
@@ -3092,56 +3236,42 @@ class App {
         sel.style.display = 'none';
       } else {
         sel.style.display = '';
-        const curVal = sel.value;
-        sel.innerHTML = this.loadedSF2s.map((f, i) => `<option value="${i}"${i === (this.channelSF2Idx[id] ?? 0) ? ' selected' : ''}>SF${i + 1}: ${f.name.replace(/\.sf2$/i, '')}</option>`).join('');
-        if (curVal) sel.value = curVal;
+        sel.replaceChildren(...this.loadedSF2s.map((f, i) => new Option(f.name.replace(/\.sf2$/i, ''), String(i))));
+        sel.value = String(this.channelSF2Idx[id] ?? 0);
       }
     }
   }
 
   private removeSF2(idx: number): void {
+    if (idx < 1) return; // the built-in sounds stay
+    this.stopPlayback();
     this.loadedSF2s.splice(idx, 1);
-    if (this.loadedSF2s.length === 0) {
-      this.state.sf2 = null;
-      this.sampler = null;
-      this.sf2StatusEl.textContent = 'Drop a .sf2 soundfont here to enable playback';
+    this.sampler = null; // rebuilt on the next play
+    for (const id of CHANNELS) {
+      const was = this.channelSF2Idx[id] ?? 0;
+      if (was === idx) { this.channelSF2Idx[id] = 0; this.updateChannelInstrumentSelector(id, true); }
+      else if (was > idx) this.channelSF2Idx[id] = was - 1;
+    }
+    if (this.loadedSF2s.length === 1) {
+      this.sf2StatusEl.textContent = 'Drop .sf2 soundfonts here, or click. Optional: chip sounds are built in.';
       this.sf2StatusEl.classList.remove('loaded');
       this.sf2DropZone.classList.remove('loaded');
-      this.sf2RandomBtn.disabled = true;
-    } else {
-      this.state.sf2 = this.loadedSF2s[0].sf2;
-      // Re-create sampler with remaining fonts
-      if (this.audioCtx) {
-        this.sampler = new SF2Sampler(this.audioCtx, this.loadedSF2s[0].sf2);
-        for (let i = 1; i < this.loadedSF2s.length; i++) this.sampler.addSF2(this.loadedSF2s[i].sf2);
-        for (const id of CHANNELS) {
-          const sidx = this.channelSF2Idx[id] ?? 0;
-          if (sidx < this.loadedSF2s.length) this.sampler.setChannelSF2(id, sidx);
-          else { this.channelSF2Idx[id] = 0; this.sampler.setChannelSF2(id, 0); }
-        }
-        this.oscAnalyser = this.sampler.getAnalyser();
-        this.applyChannelVolumes();
-        this.applyAllPans();
-      }
-      this.populateInstrumentSelectors();
-      this.sf2StatusEl.textContent = `${this.loadedSF2s.length} font(s) loaded`;
     }
     this.updateSF2List();
     this.updateTransportButtons();
   }
 
-  private updateChannelInstrumentSelector(id: ChannelId): void {
+  private updateChannelInstrumentSelector(id: ChannelId, pickBest = false): void {
     const sf2Idx = this.channelSF2Idx[id] ?? 0;
     if (sf2Idx >= this.loadedSF2s.length) return;
     const { sf2 } = this.loadedSF2s[sf2Idx];
     const sel = this.selects[id];
-    if (!sel) return;
     const prev = this.state.channels[id].presetIndex;
-    sel.innerHTML = '';
-    sf2.presets.forEach((p, i) => {
+    if (sel) sel.innerHTML = '';
+    if (sel) sf2.presets.forEach((p, i) => {
       const opt = document.createElement('option');
       opt.value = String(i);
-      opt.textContent = `${i.toString().padStart(3,'0')} ${p.bank === 128 ? '🥁 ' : ''}${p.name}`;
+      opt.textContent = sf2Idx === 0 ? p.name : `${p.bank === 128 ? 'Drums: ' : ''}${p.name}`;
       sel.appendChild(opt);
     });
     const defaultProg = CHANNEL_META[id].defaultProgram;
@@ -3156,49 +3286,49 @@ class App {
         if (d < bestDist) { bestDist = d; bestIdx = i; }
       });
     }
-    const finalIdx = prev < sf2.presets.length ? prev : bestIdx;
-    sel.value = String(finalIdx);
-    this.state.channels[id].presetIndex = finalIdx;
+    const finalIdx = !pickBest && prev >= 0 && prev < sf2.presets.length ? prev : bestIdx;
+    this.setPreset(id, finalIdx);
   }
 
-  private populateInstrumentSelectors(): void {
-    for (const id of CHANNELS) this.updateChannelInstrumentSelector(id);
+  private populateInstrumentSelectors(pickBest = false): void {
+    for (const id of CHANNELS) this.updateChannelInstrumentSelector(id, pickBest);
   }
 
   private randomizeSF2Presets() {
-    if (this.loadedSF2s.length === 0) { this.setStatus('err', 'Load an SF2 soundfont first!'); return; }
+    // Shuffle within the sounds each instrument already uses, so your own soundfont stays in charge.
+    const picked: SoundSet = {};
     for (const id of CHANNELS) {
-      // Pick a random SF2 for this channel
-      const sf2Idx = Math.floor(Math.random() * this.loadedSF2s.length);
-      const { sf2 } = this.loadedSF2s[sf2Idx];
-
-      // Always update SF2 index, sampler, selector, and the sf2-src dropdown
-      this.channelSF2Idx[id] = sf2Idx;
-      this.sampler?.setChannelSF2(id, sf2Idx);
-      const sf2SrcEl = document.getElementById(`sf2-src-${id}`) as HTMLSelectElement | null;
-      if (sf2SrcEl) sf2SrcEl.value = String(sf2Idx);
-
-      // Rebuild instrument list for this SF2
-      this.updateChannelInstrumentSelector(id);
-
-      // For noise: prefer drum bank
-      const chSel = this.selects[id];
-      if (!chSel) continue;
-      if (id === 'noise') {
-        const drumIdx = sf2.presets.findIndex(p => p.bank === 128);
-        if (drumIdx >= 0) { chSel.value = String(drumIdx); this.state.channels[id].presetIndex = drumIdx; continue; }
-      }
-      const melodicPresets = sf2.presets.map((p, i) => ({ p, i })).filter(x => x.p.bank !== 128);
-      if (melodicPresets.length > 0) {
-        const pick = melodicPresets[Math.floor(Math.random() * melodicPresets.length)];
-        chSel.value = String(pick.i);
-        this.state.channels[id].presetIndex = pick.i;
-      }
+      const { presets } = this.loadedSF2s[this.channelSF2Idx[id] ?? 0].sf2;
+      let pool = presets.map((_, i) => i).filter(i => (presets[i].bank === 128) === (id === 'noise'));
+      // Bass needs a sound with body, or the whole song turns thin.
+      if (id === 'wave' && (this.channelSF2Idx[id] ?? 0) === 0) pool = pool.filter(i => [16, 24, 33, 38, 61].includes(presets[i].program));
+      if (pool.length === 0) continue;
+      const pick = pool[Math.floor(Math.random() * pool.length)];
+      this.setPreset(id, pick);
+      if ((this.channelSF2Idx[id] ?? 0) === 0) picked[id] = presets[pick].program;
     }
-    // Update SF2 list pickers
-    this.updateSF2List();
-    const names = [...new Set(Object.values(this.channelSF2Idx).map(i => this.loadedSF2s[i ?? 0]?.name.replace(/\.sf2$/i,'') ?? ''))].join(', ');
-    this.setStatus('ok', `Randomized all channels — fonts: ${names}`);
+    if (this.song.config) {
+      const { config, title, vibe, code } = this.song;
+      const sounds = { ...this.song.sounds, ...picked };
+      const newCode = encodeRecipe({ config, title, vibe, sounds });
+      this.shelf.rename(code, newCode, title);
+      this.setSong({ ...this.song, sounds, code: newCode });
+      this.renderShelf();
+    }
+    this.setStatus('ok', 'New sounds! Same notes.');
+  }
+
+  private setPreset(id: ChannelId, index: number) {
+    this.state.channels[id].presetIndex = index;
+    if (this.selects[id]) this.selects[id].value = String(index);
+  }
+
+  /** Give built-in sounds to the instruments that use the built-in set. */
+  private applySounds(sounds: SoundSet) {
+    for (const id of CHANNELS) {
+      const program = sounds[id];
+      if (program !== undefined && (this.channelSF2Idx[id] ?? 0) === 0) this.setPreset(id, chipPresetIndex(this.loadedSF2s[0].sf2, program, id === 'noise'));
+    }
   }
 
   private applyChannelVolumes() {
@@ -3234,12 +3364,9 @@ class App {
     // Reset swing toggle state when a new song is generated
     if (this.swingActive) {
       this.swingActive = false;
-      const swingBtn = document.getElementById('global-swing') as HTMLButtonElement | null;
-      if (swingBtn) {
-        swingBtn.style.opacity   = '0.55';
-        swingBtn.style.outline   = 'none';
-        swingBtn.style.background = '';
-      }
+      const swingBtn = document.getElementById('global-swing');
+      swingBtn?.classList.remove('active');
+      swingBtn?.setAttribute('aria-pressed', 'false');
     }
   }
 
@@ -3247,6 +3374,26 @@ class App {
 
   private ensureAudioContext() {
     if (!this.audioCtx || this.audioCtx.state === 'closed') this.audioCtx = new AudioContext();
+  }
+
+  private ensureSampler(): { ctx: AudioContext; sampler: SF2Sampler } {
+    this.ensureAudioContext();
+    const ctx = this.audioCtx!;
+    if (!this.sampler) {
+      this.sampler = new SF2Sampler(ctx, this.loadedSF2s[0].sf2);
+      for (const f of this.loadedSF2s.slice(1)) this.sampler.addSF2(f.sf2);
+      for (const id of CHANNELS) this.sampler.setChannelSF2(id, this.channelSF2Idx[id] ?? 0);
+      this.oscAnalyser = this.sampler.getAnalyser();
+      this.applyChannelVolumes();
+      this.applyAllPans();
+    }
+    return { ctx, sampler: this.sampler };
+  }
+
+  private setPlayMode(mode: PlayMode) {
+    this.playMode = mode;
+    (document.getElementById('play-mode') as HTMLSelectElement).value = mode;
+    if (this.scheduler) this.scheduler.loop = mode === 'loop';
   }
 
   private togglePlay() {
@@ -3264,10 +3411,9 @@ class App {
   }
 
   private async startPlayback(allowEmpty = false) {
-    if (this.loadedSF2s.length === 0) { this.setStatus('err', 'Load an SF2 soundfont to enable playback!'); return; }
     const total = CHANNELS.reduce((s, id) => s + this.state.channels[id].notes.length, 0);
     if (total === 0) {
-      if (!allowEmpty) { this.setStatus('err', 'No notes yet -- generate something or load a MIDI!'); return; }
+      if (!allowEmpty) { this.setStatus('err', 'Nothing to play yet. Pick a mood!'); return; }
       // Recording into an empty song: give it a default 8-bar clock to record
       // against, so the playhead actually moves and notes land in time.
       if (this.state.duration <= 0) {
@@ -3277,36 +3423,22 @@ class App {
       }
     }
 
-    this.ensureAudioContext();
-    if (!this.audioCtx) return;
-    if (!this.sampler) {
-      const primarySF2 = this.loadedSF2s[0]?.sf2 ?? this.state.sf2;
-      if (!primarySF2) return;
-      this.sampler = new SF2Sampler(this.audioCtx, primarySF2);
-      for (let i = 1; i < this.loadedSF2s.length; i++) this.sampler.addSF2(this.loadedSF2s[i].sf2);
-      for (const id of CHANNELS) {
-        const idx = this.channelSF2Idx[id] ?? 0;
-        this.sampler.setChannelSF2(id, idx);
-      }
-      this.oscAnalyser = this.sampler.getAnalyser();
-      this.applyChannelVolumes();
-      this.applyAllPans();
-    }
+    const { ctx, sampler } = this.ensureSampler();
     if (this.scheduler) this.scheduler.stop();
 
-    this.scheduler = new Scheduler(this.audioCtx, this.sampler);
+    this.scheduler = new Scheduler(ctx, sampler);
     this.scheduler.swingAmount = parseFloat(this.swingSlider.value);
     this.scheduler.metronome = this.metronomeOn;
 
     // Apply reverb if set
     const wet = parseFloat(this.reverbWetSlider.value);
     const decay = parseFloat(this.reverbDecaySlider.value);
-    if (wet > 0) this.sampler.setReverbAmount(wet, decay);
+    if (wet > 0) sampler.setReverbAmount(wet, decay);
 
     this.scheduler.onTimeUpdate = t => {
       this.currentTime = t;
       if (!this.isDraggingSeek) { this.seekSlider.value = String(t); this.updateTimeDisplay(t); }
-      if (Math.round(t * 5) % 4 === 0) this.updateAllCanvases();
+      this.movePlayheads();
       for (const id of CHANNELS) {
         if (this.volAuto.hasAutomation(id) && this.sampler) {
           const base = this.channelVolValues[id] ?? 1;
@@ -3315,7 +3447,7 @@ class App {
       }
     };
 
-    this.scheduler.loop = this.loopEnabled;
+    this.scheduler.loop = this.playMode === 'loop';
     this.scheduler.onLoop = () => {
       this.currentTime = 0;
       this.seekSlider.value = '0';
@@ -3331,28 +3463,14 @@ class App {
       this.stopOscilloscope();
     };
 
-    if (this.lastGenConfig) {
-      this.scheduler.onNearEnd = () => {
-        if (this.loopEnabled) return;  // loop mode handles the end
-        if (!this.lastGenConfig) return;
-        try {
-          // bars:8 keeps totalPhrases<=2, forcing all bars to 'chorus' activity
-          // — avoids intro/outro silence gaps that make infinite mode feel broken
-          const extra = generate({ ...this.lastGenConfig, bars: 8 });
-          const offset = this.state.duration;
-          for (const id of CHANNELS) {
-            const shifted = extra.channels[id].map(n => ({ ...n, time: n.time + offset }));
-            this.state.channels[id].notes.push(...shifted);
-          }
-          this.state.duration += extra.duration;
-          this.seekSlider.max = String(this.state.duration);
-          this.scheduler?.extendDuration(this.state.duration);
-        } catch (e) {
-          console.error('Infinite mode extension error:', e);
-          this.scheduler?.extendDuration(this.state.duration + 30);
-        }
-      };
-    }
+    this.scheduler.onNearEnd = () => {
+      if (this.playMode !== 'endless' || !this.song.config) return;
+      this.appendBars(8);
+      this.song = { ...this.song, edited: true };
+      this.seekSlider.max = String(this.state.duration);
+      this.scheduler?.extendDuration(this.state.duration);
+      this.updateAllCanvases();
+    };
 
     this.state.isPlaying = true;
     this.updateTransportButtons();
@@ -3438,7 +3556,7 @@ class App {
     const muted = this.state.channels[id].muted;
     document.getElementById(`row-${id}`)!.classList.toggle('muted', muted);
     this.muteBtns[id].classList.toggle('active', muted);
-    this.muteBtns[id].textContent = muted ? 'UNMUTE' : 'MUTE';
+    this.muteBtns[id].textContent = muted ? 'Unmute' : 'Mute';
   }
 
   private toggleSolo(id: ChannelId) {
@@ -3449,7 +3567,7 @@ class App {
           this.state.channels[ch].muted = this.preSoloMutes[ch];
           document.getElementById(`row-${ch}`)?.classList.toggle('muted', this.preSoloMutes[ch]);
           this.muteBtns[ch]?.classList.toggle('active', this.preSoloMutes[ch]);
-          if (this.muteBtns[ch]) this.muteBtns[ch].textContent = this.preSoloMutes[ch] ? 'UNMUTE' : 'MUTE';
+          if (this.muteBtns[ch]) this.muteBtns[ch].textContent = this.preSoloMutes[ch] ? 'Unmute' : 'Mute';
         }
         this.preSoloMutes = null;
       }
@@ -3464,7 +3582,7 @@ class App {
         this.state.channels[ch].muted = shouldMute;
         document.getElementById(`row-${ch}`)?.classList.toggle('muted', shouldMute);
         this.muteBtns[ch]?.classList.toggle('active', shouldMute);
-        if (this.muteBtns[ch]) this.muteBtns[ch].textContent = shouldMute ? 'UNMUTE' : 'MUTE';
+        if (this.muteBtns[ch]) this.muteBtns[ch].textContent = shouldMute ? 'Unmute' : 'Mute';
       }
       this.soloBtns[id]?.classList.add('active');
     }
@@ -3476,44 +3594,26 @@ class App {
     const total = CHANNELS.reduce((s, id) => s + this.state.channels[id].notes.length, 0);
     if (total === 0) { this.setStatus('err', 'Nothing to export yet!'); return; }
     try {
-      const keyName = NOTE_NAMES[parseInt((document.getElementById('gen-key') as HTMLInputElement).value, 10)] || 'C';
-      const bpm = Math.round(this.state.bpm);
-      const customName = (document.getElementById('export-name') as HTMLInputElement)?.value.trim();
-      const baseName = customName || `${this.sillyPrefix}_${bpm}bpm_${keyName}`;
-      downloadMIDI(buildMIDI(this.state.channels, this.state.bpm, this.channelVolValues), `${baseName}.mid`);
-      this.exportSF2Info(baseName);
-      this.setStatus('ok', 'MIDI + SF2 info exported!');
+      downloadMIDI(buildMIDI(this.state.channels, this.state.bpm, this.channelVolValues), `${this.fileName()}.mid`);
+      this.setStatus('ok', 'MIDI saved to your downloads.');
     } catch (err) { this.setStatus('err', `Export failed: ${(err as Error).message}`); }
   }
 
-  private exportSF2Info(baseName = 'bloop_session') {
-    const NOTE_NAMES_FULL = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
-    const keyVal = parseInt((document.getElementById('gen-key') as HTMLInputElement)?.value ?? '0', 10);
-    const keyName = NOTE_NAMES_FULL[keyVal] ?? 'C';
+  private exportSessionNotes() {
+    const c = this.song.config;
     const bpm = Math.round(this.state.bpm);
-    const mode = (document.getElementById('gen-mode') as HTMLSelectElement)?.value ?? '—';
-    const scale = (document.getElementById('gen-scale') as HTMLSelectElement)?.value ?? '—';
-    const bars = (document.getElementById('gen-bars') as HTMLInputElement)?.value ?? '—';
     const now = new Date().toLocaleString();
 
-    const CHANNEL_LABELS: Record<string, string> = {
-      pulse1: 'Lead Melody',
-      pulse2: 'Harmony / Accomp',
-      wave:   'Bass',
-      noise:  'Drums',
-      pulse3: 'Arpeggio / Counter',
-      pad:    'Pad',
-    };
-
     const lines: string[] = [
-      'bloop-maker session info',
-      `Generated : ${now}`,
+      `${this.song.title || 'Bloop Maker song'}`,
+      `Saved     : ${now}`,
       `BPM       : ${bpm}`,
-      `Key       : ${keyName}`,
-      `Mode      : ${mode}`,
-      `Scale     : ${scale}`,
-      `Bars      : ${bars}`,
-      `Seed      : ${this.lastSeed || '—'}`,
+      `Key       : ${c ? NOTE_NAMES[c.key] : 'unknown'}`,
+      `Scale     : ${this.song.scale ? SCALE_WORDS[this.song.scale] : 'unknown'}`,
+      `Mode      : ${c?.mode ?? 'unknown'}`,
+      `Bars      : ${c?.bars ?? 'unknown'}`,
+      `Seed      : ${c?.seed ?? 'none'}`,
+      `Song code : ${this.song.code || 'none'}${this.song.code && this.song.edited ? ' (without your hand edits)' : ''}`,
       '',
       'Channel Assignments',
       '─'.repeat(72),
@@ -3525,9 +3625,9 @@ class App {
       const sfIdx    = this.channelSF2Idx[id] ?? 0;
       const sfName   = this.loadedSF2s[sfIdx]?.name ?? '(no SF2)';
       const sel      = this.selects[id];
-      const preset   = sel?.selectedOptions[0]?.text ?? '—';
+      const preset   = sel?.selectedOptions[0]?.text ?? 'none';
       const pIdx     = this.state.channels[id]?.presetIndex ?? 0;
-      const role     = CHANNEL_LABELS[id] ?? id;
+      const role     = CHANNEL_META[id].label;
       const noteCount = this.state.channels[id]?.notes.length ?? 0;
       const activeTag = noteCount > 0 ? '' : ' (silent)';
       lines.push(
@@ -3543,56 +3643,459 @@ class App {
       this.loadedSF2s.forEach((sf, i) => lines.push(`  [${i}] ${sf.name}`));
     }
 
-    const blob = new Blob([lines.join('\n')], { type: 'text/plain' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${baseName}_info.txt`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+    this.saveFile(new TextEncoder().encode(lines.join('\n')), `${this.fileName()}-notes.txt`, 'text/plain');
   }
 
   private exportChannel(id: ChannelId) {
     if (this.demoGate('Channel MIDI export')) return;
     const ch = this.state.channels[id];
-    if (ch.notes.length === 0) { this.setStatus('err', `${id} has no notes!`); return; }
+    if (ch.notes.length === 0) { this.setStatus('err', `${CHANNEL_META[id].label} has no notes.`); return; }
     try {
-      downloadMIDI(buildSingleChannelMIDI(id, ch, this.state.bpm), `bloopmaker_${id}_${Date.now()}.mid`);
-      this.setStatus('ok', `Exported ${id} track!`);
+      downloadMIDI(buildSingleChannelMIDI(id, ch, this.state.bpm), `${this.fileName()}-${CHANNEL_META[id].label.toLowerCase().replace(/\s+/g, '-')}.mid`);
+      this.setStatus('ok', `${CHANNEL_META[id].label} saved as MIDI.`);
     } catch (err) { this.setStatus('err', `Export failed: ${(err as Error).message}`); }
   }
 
-  private async runWAVExport() {
-    if (this.loadedSF2s.length === 0) { this.setStatus('err', 'Load an SF2 soundfont first!'); return; }
-    const total = CHANNELS.reduce((s, id) => s + (this.state.channels[id]?.notes.length ?? 0), 0);
-    if (total === 0) { this.setStatus('err', 'No notes to export!'); return; }
-    this.wavBtn.disabled = true;
-    this.setStatus('busy', 'Rendering WAV...');
+  private renderOptions(): RenderOptions {
+    return {
+      state: this.state,
+      channelVolumes: this.channelVolValues,
+      channelPans: this.channelPanValues,
+      sf2List: this.loadedSF2s.map(f => f.sf2),
+      channelSF2Idx: this.channelSF2Idx,
+      reverbWet: parseFloat(this.reverbWetSlider.value),
+      reverbDecay: parseFloat(this.reverbDecaySlider.value),
+      swing: parseFloat(this.swingSlider.value),
+      automation: id => (this.volAuto.hasAutomation(id) ? t => this.volAuto.getVolume(id, t) : undefined),
+    };
+  }
+
+  private async exportAudio(kind: 'once' | 'loop' | 'layers' | 'jingles' | JingleKind) {
+    if (this.demoGate('Saving audio')) return;
+    if (!CHANNELS.some(id => this.state.channels[id].notes.length > 0)) { this.setStatus('err', 'Nothing to save yet. Pick a mood!'); return; }
+    if (this.exporting) return;
+    this.exporting = true;
+    this.updateTransportButtons();
+    this.setStatus('busy', 'Making your file. This can take a few seconds.');
     this.progressWrap.classList.add('visible');
+    const progress = (f: number) => { this.progressFill.style.width = `${Math.round(f * 100)}%`; };
     try {
-      const channelVols: Record<string, number> = {};
-      const channelPans: Record<string, number> = {};
-      for (const id of CHANNELS) {
-        channelVols[id] = this.channelVolValues[id] ?? 1;
-        channelPans[id] = this.channelPanValues[id] ?? 0;
+      const name = this.fileName();
+      // Work on a frozen copy, so edits made while rendering cannot leak into the file.
+      const base = this.renderOptions();
+      const frozen = this.snapshot();
+      base.state = {
+        bpm: this.state.bpm, duration: this.state.duration,
+        channels: Object.fromEntries(CHANNELS.map(id => [id, { ...this.state.channels[id], notes: frozen.channels[id] }])) as AppState['channels'],
+      };
+
+      if (kind === 'once' || kind === 'loop') {
+        const audio = await renderSong({ ...base, loop: kind === 'loop', onProgress: progress });
+        this.saveFile(encodeWav(audio, normalizingGain(audio)), `${name}${kind === 'loop' ? '-loop' : ''}.wav`, 'audio/wav');
+        this.setStatus('ok', kind === 'loop' ? 'Loop saved. Set it to repeat in your game and it will not skip.' : 'Song saved to your downloads.');
+      } else if (kind === 'layers') {
+        const layers: { file: string; only: ChannelId[] }[] = [
+          { file: '1-calm',   only: ['wave', 'pulse3', 'pad'] },
+          { file: '2-normal', only: ['wave', 'pulse3', 'pad', 'pulse1', 'pulse2'] },
+          { file: '3-danger', only: CHANNELS },
+        ];
+        const audio: Awaited<ReturnType<typeof renderSong>>[] = [];
+        for (const [i, l] of layers.entries()) {
+          audio.push(await renderSong({ ...base, only: l.only, loop: true }));
+          progress((i + 1) / layers.length);
+        }
+        const gain = Math.min(...audio.map(a => normalizingGain(a))); // one gain, so fades between layers do not jump
+        this.saveFile(makeZip([
+          ...layers.map((l, i) => ({ name: `${name}-${l.file}.wav`, data: encodeWav(audio[i], gain) })),
+          { name: 'READ ME.txt', data: new TextEncoder().encode('Three loops of the same song, all exactly the same length.\nStart them together, set each one to repeat, and fade their volumes to match the action.\n\ncalm: bass, sparkle and pad\nnormal: calm plus the tune and harmony\ndanger: everything, with drums if the song has them\n') },
+        ]), `${name}-layers.zip`, 'application/zip');
+        this.setStatus('ok', 'Three matching loops saved in one zip.');
+      } else if (kind !== 'jingles') {
+        const { file, label } = JINGLES.find(j => j.kind === kind)!;
+        const audio = await renderSong({ ...base, state: this.jingleState(kind), swing: 0, automation: undefined });
+        this.saveFile(encodeWav(audio, normalizingGain(audio)), `${file}.wav`, 'audio/wav');
+        this.setStatus('ok', `${label} sound saved to your downloads.`);
+      } else {
+        const files = [];
+        for (const j of JINGLES) {
+          const audio = await renderSong({ ...base, state: this.jingleState(j.kind), swing: 0, automation: undefined });
+          files.push({ name: `${j.file}.wav`, data: encodeWav(audio, normalizingGain(audio)) });
+          progress(files.length / JINGLES.length);
+        }
+        this.saveFile(makeZip(files), `${name}-game-sounds.zip`, 'application/zip');
+        this.setStatus('ok', `${files.length} matching game sounds saved in one zip.`);
       }
-      const masterVol   = parseFloat((document.getElementById('vol-slider') as HTMLInputElement).value);
-      const reverbWet   = parseFloat(this.reverbWetSlider.value);
-      const reverbDecay = parseFloat(this.reverbDecaySlider.value);
-      const sf2List = this.loadedSF2s.map(f => f.sf2);
-      const keyName = NOTE_NAMES[parseInt((document.getElementById('gen-key') as HTMLInputElement).value, 10)] || 'C';
-      const bpm = Math.round(this.state.bpm);
-      const customName = (document.getElementById('export-name') as HTMLInputElement)?.value.trim();
-      const exportFilename = (customName || `${this.sillyPrefix}_${bpm}bpm_${keyName}`) + '.wav';
-      await exportWAV(this.state, channelVols, channelPans, masterVol, reverbWet, reverbDecay, pct => {
-        this.progressFill.style.width = `${Math.round(pct * 100)}%`;
-      }, sf2List, this.channelSF2Idx, exportFilename);
-      this.setStatus('ok', 'WAV exported!');
     } catch (err) {
-      this.setStatus('err', `WAV export failed: ${(err as Error).message}`);
+      this.setStatus('err', `Saving failed: ${(err as Error).message}`);
+      console.error(err);
     } finally {
-      this.wavBtn.disabled = false;
+      this.exporting = false;
+      this.updateTransportButtons();
       setTimeout(() => { this.progressWrap.classList.remove('visible'); this.progressFill.style.width = '0%'; }, 800);
     }
+  }
+
+  private jingleState(kind: JingleKind): RenderOptions['state'] {
+    const jingle = makeJingle(kind, this.songKey(), this.song.scale ?? 'major');
+    const channels = Object.fromEntries(CHANNELS.map(id => [id, {
+      ...this.state.channels[id], muted: false, notes: jingle.notes.filter(n => n.channel === id).map(n => n.note),
+    }])) as AppState['channels'];
+    return { channels, duration: jingle.duration, bpm: 120 };
+  }
+
+  /** Poke the dog or a creature: it jumps, makes a noise and says something. */
+  private boop(kind: JingleKind, who: Element) {
+    jump(who);
+    this.soundJingle(kind);
+    this.setStatus('ok', woof());
+  }
+
+  private lastJingle: JingleKind = 'coin';
+  private coins = 0;
+
+  private playJingle(kind: JingleKind) {
+    this.lastJingle = kind;
+    const { label } = JINGLES.find(j => j.kind === kind)!;
+    const save = document.getElementById('jingle-save') as HTMLButtonElement;
+    save.hidden = IS_DEMO;
+    save.textContent = `Save "${label}"`;
+    if (kind === 'coin') {
+      this.coins++;
+      this.setStatus('ok', this.coins % 10 === 0 ? `COIN RAIN! ${this.coins} coins!` : this.coins === 1 ? 'You got a coin!' : `You got ${this.coins} coins!`);
+      if (this.coins % 10 === 0) coinRain(Math.min(80, 20 + this.coins));
+    }
+    this.soundJingle(kind);
+  }
+
+  private soundJingle(kind: JingleKind) {
+    const { ctx, sampler } = this.ensureSampler();
+    void ctx.resume();
+    const { channels } = this.jingleState(kind);
+    for (const id of CHANNELS) {
+      for (const n of channels[id].notes) sampler.playNote(channels[id].presetIndex, n.midi, n.velocity, ctx.currentTime + 0.03 + n.time, n.duration, id);
+    }
+  }
+
+  // ── The friendly layer: moods, tweaks, shelf, sharing ─────────
+
+  private exporting = false;
+
+  private bindFriendlyControls() {
+    const on = (id: string, handler: () => void) => document.getElementById(id)!.addEventListener('click', handler);
+    const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+
+    document.querySelectorAll<HTMLElement>('[data-vibe]').forEach(b => b.addEventListener('click', () => this.playVibe(findVibe(b.dataset.vibe)!)));
+    document.querySelectorAll<HTMLElement>('[data-tweak]').forEach(b => b.addEventListener('click', () => this.tweakSong(b.dataset.tweak as Tweak)));
+    document.querySelectorAll<HTMLElement>('[data-jingle]').forEach(b => b.addEventListener('click', () => this.playJingle(b.dataset.jingle as JingleKind)));
+    on('surprise-btn', () => this.randomAndGenerate());
+    on('new-sounds-btn', () => this.randomizeSF2Presets());
+    on('jingles-save', () => void this.exportAudio('jingles'));
+    on('jingle-save', () => void this.exportAudio(this.lastJingle));
+    on('dog-btn', () => this.boop('coin', document.querySelector('.status-dog')!));
+    document.querySelectorAll('.ascii-side span').forEach((s, i) => s.addEventListener('click', () => this.boop(JINGLES[i % JINGLES.length].kind, s)));
+    on('save-close', () => document.getElementById('save-btn')!.click());
+    on('star-btn', () => this.toggleStar());
+    on('share-btn', () => this.openShareModal(false));
+    on('view-simple', () => this.setView('simple'));
+    on('view-studio', () => this.setView('studio'));
+    on('open-studio', () => { this.setView('studio'); window.scrollTo({ top: 0 }); });
+
+    const title = input('song-title');
+    title.addEventListener('keydown', e => { if (e.key === 'Enter') title.blur(); });
+    title.addEventListener('change', () => this.renameSong(title.value));
+
+    document.getElementById('play-mode')!.addEventListener('change', e => {
+      this.setPlayMode((e.target as HTMLSelectElement).value as PlayMode);
+      this.setStatus('ok', { loop: 'The song will loop.', once: 'The song will play once.', endless: 'I will keep writing more until you stop me.' }[this.playMode]);
+    });
+
+    const overview = document.getElementById('overview') as HTMLCanvasElement;
+    overview.addEventListener('pointerdown', e => {
+      if (!this.state.duration) return;
+      overview.setPointerCapture(e.pointerId);
+      const jump = (ev: PointerEvent) => {
+        const r = overview.getBoundingClientRect();
+        this.seekTo(Math.max(0, Math.min(0.999, (ev.clientX - r.left) / r.width)) * this.state.duration);
+      };
+      jump(e);
+      overview.onpointermove = jump;
+      overview.onpointerup = overview.onpointercancel = () => { overview.onpointermove = null; };
+    });
+
+    // Save menu
+    const menu = document.getElementById('save-menu')!, saveBtn = document.getElementById('save-btn')!;
+    const openMenu = (open: boolean) => {
+      menu.hidden = !open;
+      if (open) (document.getElementById('save-more') as HTMLDetailsElement).open = this.view === 'studio' || IS_DEMO;
+      saveBtn.setAttribute('aria-expanded', String(open));
+      if (open) input('export-name').placeholder = this.fileName(true);
+    };
+    saveBtn.addEventListener('click', () => openMenu(menu.hidden));
+    document.addEventListener('click', e => { if (!(e.target as HTMLElement).closest('.save-wrap')) openMenu(false); });
+    menu.querySelectorAll('button').forEach(b => b.addEventListener('click', () => openMenu(false)));
+    on('wav-loop-btn', () => void this.exportAudio('loop'));
+    on('layers-btn', () => void this.exportAudio('layers'));
+    on('save-project-btn', () => this.saveProject());
+    on('info-btn', () => this.exportSessionNotes());
+
+    // Sharing
+    const share = document.getElementById('share-modal')!;
+    on('share-close', () => share.classList.remove('open'));
+    share.addEventListener('click', e => { if (e.target === share) share.classList.remove('open'); });
+    on('share-copy', () => { input('share-text').select(); void this.copyText(input('share-text').value, 'Copied! Send it to someone.'); });
+    const openCode = () => {
+      const recipe = decodeRecipe(input('code-input').value);
+      document.getElementById('code-error')!.textContent = recipe ? '' : 'I cannot read that one. Copy the whole link or code and try again.';
+      if (!recipe) return;
+      share.classList.remove('open');
+      input('code-input').value = '';
+      this.openRecipe(recipe);
+    };
+    on('code-open', openCode);
+    input('code-input').addEventListener('keydown', e => { if (e.key === 'Enter') openCode(); });
+
+    document.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      if (!menu.hidden) { openMenu(false); saveBtn.focus(); }
+      document.querySelectorAll('.modal-overlay.open').forEach(m => m.classList.remove('open'));
+    });
+  }
+
+  private setView(view: 'simple' | 'studio', save = true) {
+    this.view = view;
+    document.body.classList.toggle('view-simple', view === 'simple');
+    document.body.classList.toggle('view-studio', view === 'studio');
+    for (const v of ['simple', 'studio']) document.getElementById(`view-${v}`)!.setAttribute('aria-pressed', String(v === view));
+    if (save) localStorage.setItem('bloopView', view);
+  }
+
+  private setControls(c: { bpm: number; scale: string; drums: boolean; sparseness: number }) {
+    const el = (id: string) => document.getElementById(id) as HTMLInputElement;
+    if (!this.bpmLocked) el('gen-bpm').value = String(c.bpm);
+    el('gen-scale').value = c.scale;
+    el('gen-noise').checked = c.drums;
+    el('gen-sparseness').value = String(c.sparseness);
+    el('gen-sparseness').setAttribute('aria-valuetext', `${Math.round(c.sparseness * 100)}%`);
+  }
+
+  private setVibe(vibe: Vibe | undefined) {
+    this.currentVibe = vibe;
+    document.querySelectorAll<HTMLElement>('[data-vibe]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.vibe === vibe?.id)));
+  }
+
+  private playVibe(vibe: Vibe, keepSettings = false) {
+    this.setVibe(vibe);
+    this.genMode = vibe.mode;
+    this.steeringMode = null;
+    this.refreshSteer();
+    const scale = vibe.scales[Math.floor(Math.random() * vibe.scales.length)];
+    if (keepSettings) (document.getElementById('gen-scale') as HTMLSelectElement).value = scale;
+    else this.setControls({ bpm: vibe.bpm, scale, drums: vibe.drums, sparseness: vibe.sparseness });
+    this.runGenerator({ vibe, sounds: vibe.sounds });
+  }
+
+  /** Same mood and sliders, new song. In the Studio the visible controls decide everything. */
+  private makeAnother() {
+    if (this.view === 'simple' && this.currentVibe) this.playVibe(this.currentVibe, true);
+    else this.runGenerator({ vibe: this.currentVibe, sounds: this.currentVibe?.sounds ?? soundsForMode(this.genMode) });
+  }
+
+  private tweakSong(kind: Tweak) {
+    const from = this.song.config;
+    if (!from) return;
+    const c: GenConfig = { ...from };
+    const speed = from.bpm ?? 120, space = from.sparseness ?? 0;
+    let label: string = kind;
+    if (kind === 'happier' || kind === 'darker') {
+      const scale = this.song.scale ?? 'major';
+      const at = MOOD_LADDER.indexOf(scale);
+      const step = kind === 'happier' ? 2 : -2;
+      const to = at < 0 ? (kind === 'happier' ? 6 : 0) : Math.max(0, Math.min(MOOD_LADDER.length - 1, at + step));
+      if (to === at) { this.setStatus('ok', `This is as ${kind === 'happier' ? 'happy' : 'dark'} as I can go.`); return; }
+      c.scaleType = MOOD_LADDER[to];
+    } else if (kind === 'faster' || kind === 'slower') {
+      c.bpm = Math.round(Math.max(40, Math.min(220, kind === 'faster' ? speed * 1.15 : speed / 1.15)));
+      if (c.bpm === speed) { this.setStatus('ok', `This is as ${kind === 'faster' ? 'fast' : 'slow'} as I can go.`); return; }
+    } else if (kind === 'busier' || kind === 'calmer') {
+      c.sparseness = Math.round(Math.max(0, Math.min(0.8, space + (kind === 'busier' ? -0.2 : 0.2))) * 100) / 100;
+      if (c.sparseness === space) { this.setStatus('ok', `This is as ${kind === 'busier' ? 'busy' : 'calm'} as I can go.`); return; }
+    } else if (kind === 'longer' || kind === 'shorter') {
+      c.bars = Math.max(8, Math.min(IS_DEMO ? DEMO_MAX_BARS : 128, kind === 'longer' ? from.bars * 2 : Math.round(from.bars / 2)));
+      if (c.bars === from.bars) { this.setStatus('ok', `This is as ${kind === 'longer' ? 'long' : 'short'} as I can go.`); return; }
+    } else if (kind === 'drums') {
+      c.generateNoise = from.generateNoise === false;
+      label = c.generateNoise ? 'with drums' : 'no drums';
+    } else {
+      c.take = (from.take ?? 0) + 1;
+      label = `take ${c.take + 1}`;
+    }
+    const base = this.song.title.replace(/ \((happier|darker|faster|slower|busier|calmer|longer|shorter|with drums|no drums|take \d+)\)$/, '');
+    const title = `${base.slice(0, 46)} (${label})`;
+    this.makeSong(c, { title, vibe: this.song.vibe, sounds: this.song.sounds, keepPlace: true });
+    this.setStatus('ok', `Same song, ${kind === 'fresh' ? 'new notes' : label}. Undo brings the old one back.`);
+  }
+
+  /** Everything that hops does it on the beat of this song. */
+  private keepBeat() {
+    const beat = 60 / (this.state.bpm || 120);
+    document.body.style.setProperty('--beat', `${beat < 0.45 ? beat * 2 : beat}s`);
+  }
+
+  private setSong(song: SongInfo) {
+    this.song = song;
+    this.keepBeat();
+    (document.getElementById('song-title') as HTMLInputElement).value = song.title;
+    const c = song.config;
+    const facts = [
+      c ? `${NOTE_NAMES[c.key]} ${song.scale ? SCALE_WORDS[song.scale] : ''}` : 'Imported',
+      `${Math.round(this.state.bpm)} BPM`,
+    ];
+    document.getElementById('song-key')!.textContent = song.title ? `${facts.join('  ·  ')}  ·  ` : '';
+    document.getElementById('song-length')!.textContent = song.title ? this.formatTime(this.state.duration) : '';
+    document.getElementById('tweak-drums')!.textContent = c?.generateNoise === false ? 'add drums' : 'no drums';
+    document.body.classList.toggle('has-recipe', !!c);
+    this.updateStar();
+  }
+
+  private renameSong(raw: string) {
+    const title = raw.trim().slice(0, 60);
+    if (!title) { this.setSong(this.song); return; }
+    const { config, vibe, sounds, code } = this.song;
+    const newCode = config ? encodeRecipe({ config, title, vibe, sounds }) : '';
+    if (config) this.shelf.rename(code, newCode, title);
+    this.setSong({ ...this.song, title, code: newCode });
+    this.renderShelf();
+  }
+
+  private updateStar() {
+    const btn = document.getElementById('star-btn') as HTMLButtonElement;
+    const starred = this.shelf.isStarred(this.song.code);
+    btn.disabled = !this.song.code;
+    btn.setAttribute('aria-pressed', String(starred));
+    btn.querySelector('span')!.textContent = starred ? 'Kept' : 'Keep';
+  }
+
+  private starredAt = 0;
+
+  private toggleStar() {
+    if (performance.now() - this.starredAt < 600) return; // a double click means keep, not keep and drop again
+    this.starredAt = performance.now();
+    const { code, title, vibe, edited } = this.song;
+    if (!code) return;
+    const starred = this.shelf.toggleStar({ code, title, vibe });
+    if (starred === null) this.setStatus('err', 'The shelf is full. Unstar an old song first.');
+    else if (starred) this.setStatus('ok', edited ? 'Kept, as it was first made. For your hand edits, save a Project too.' : 'Kept! It stays on your shelf.');
+    else this.setStatus('ok', 'No longer kept.');
+    this.updateStar();
+    this.renderShelf();
+  }
+
+  private renderShelf() {
+    const songs = this.shelf.list();
+    document.getElementById('shelf-card')!.hidden = songs.length === 0;
+    document.getElementById('shelf-list')!.replaceChildren(...songs.map(s => {
+      const item = document.createElement('div');
+      item.className = `shelf-song${s.starred ? ' starred' : ''}${s.code === this.song.code ? ' current' : ''}`;
+      const open = document.createElement('button');
+      open.className = 'shelf-open';
+      open.title = 'Play this song';
+      const vibe = findVibe(s.vibe);
+      open.innerHTML = (s.starred ? ICON.star : '') + pixelIcon(vibe?.icon ?? SURPRISE_ICON); // fixed artwork only
+      const name = document.createElement('span');
+      name.textContent = s.title; // may come from a link, so never as HTML
+      open.append(name);
+      open.addEventListener('click', () => {
+        const recipe = decodeRecipe(s.code);
+        if (recipe) this.openRecipe(recipe);
+        else { this.shelf.remove(s.code); this.renderShelf(); this.setStatus('err', 'That one could not be read, so I took it off the shelf.'); }
+      });
+      const remove = document.createElement('button');
+      remove.className = 'shelf-remove';
+      remove.textContent = 'x';
+      remove.title = 'Take off the shelf';
+      remove.setAttribute('aria-label', `Take ${s.title} off the shelf`);
+      remove.addEventListener('click', () => { this.shelf.remove(s.code); this.renderShelf(); this.updateStar(); });
+      item.append(open, remove);
+      return item;
+    }));
+  }
+
+  private openRecipe(recipe: Recipe, play = true, ready = `Someone sent you "${recipe.title}". Press play!`) {
+    if (IS_DEMO) recipe.config.bars = Math.min(recipe.config.bars, DEMO_MAX_BARS);
+    const { config } = recipe;
+    this.genMode = config.mode;
+    this.setVibe(findVibe(recipe.vibe));
+    this.setControls({ bpm: config.bpm ?? 120, scale: config.scaleType ?? '', drums: config.generateNoise !== false, sparseness: config.sparseness ?? 0.4 });
+    (document.getElementById('gen-bars') as HTMLInputElement).value = String(config.bars);
+    const extras = Object.entries(config.extraChannelRoles ?? {}) as [ChannelId, string][];
+    if (!IS_DEMO && extras.some(([id]) => !this.activeExtraChannels.has(id))) {
+      for (const [id, role] of extras) { this.activeExtraChannels.add(id); this.extraChannelRoles[id] = role; this.channelStyle[id] = role; }
+      this.rerenderChannelsList();
+    }
+    this.makeSong(config, { title: recipe.title, vibe: recipe.vibe, sounds: recipe.sounds ?? {}, play, ignoreLocks: true });
+    this.setStatus('ok', play ? `"${recipe.title}" is back.` : ready);
+  }
+
+  private openSharedLink() {
+    if (!location.hash.startsWith('#song=')) return;
+    const recipe = decodeRecipe(location.hash), fromSite = location.hash.endsWith('&from=site');
+    history.replaceState(null, '', location.pathname + location.search);
+    // Browsers only allow sound after a click, so wait for Play.
+    if (recipe) this.openRecipe(recipe, false, fromSite ? `Here is "${recipe.title}". Press play!` : undefined);
+    else this.setStatus('err', 'That song link is broken or incomplete. Ask for it again, or pick a mood!');
+  }
+
+  private openShareModal(toOpen: boolean) {
+    const { code, edited } = this.song;
+    const onWeb = /^https?:$/.test(location.protocol);
+    document.getElementById('share-mine')!.hidden = toOpen || !code;
+    document.getElementById('code-error')!.textContent = '';
+    if (code) {
+      document.getElementById('share-note')!.textContent =
+        (onWeb ? 'Anyone who opens this link gets the same song.' : 'Anyone with Bloop Maker can open this code from the File menu in the Studio.')
+        + (edited ? ' It does not include notes you changed by hand. Send a Project file for those.' : '');
+      (document.getElementById('share-text') as HTMLInputElement).value = onWeb ? `${location.origin}${location.pathname}#song=${code}` : code;
+    }
+    document.getElementById('share-modal')!.classList.add('open');
+    document.getElementById(toOpen || !code ? 'code-input' : 'share-copy')!.focus();
+  }
+
+  private async copyText(text: string, done: string) {
+    try { await navigator.clipboard.writeText(text); this.setStatus('ok', done); }
+    catch { this.setStatus('err', 'Your browser blocked copying. Select the text and press Ctrl+C.'); }
+  }
+
+  private setLock(id: ChannelId, on: boolean) {
+    this.channelLocked[id] = on;
+    const btn = document.getElementById(`lock-${id}`);
+    btn?.classList.toggle('active', on);
+    btn?.setAttribute('aria-pressed', String(on));
+  }
+
+  private songKey(): number {
+    if (this.song.config) return this.song.config.key;
+    const chosen = parseInt((document.getElementById('gen-key') as HTMLSelectElement).value, 10);
+    return Number.isNaN(chosen) ? 0 : chosen;
+  }
+
+  /** A tidy file name from the name box or the song title. */
+  private fileName(ignoreCustom = false): string {
+    const custom = ignoreCustom ? '' : (document.getElementById('export-name') as HTMLInputElement).value.trim();
+    if (custom) return custom.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').slice(0, 80);
+    return this.song.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '') || 'bloop';
+  }
+
+  private saveFile(data: Uint8Array, name: string, type: string) {
+    const url = URL.createObjectURL(new Blob([data as BlobPart], { type }));
+    const a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000); // give the browser time to start the download
+  }
+
+  private drawOverview() {
+    drawSongPicture(document.getElementById('overview') as HTMLCanvasElement, this.state.channels, this.state.duration);
+    this.movePlayheads();
   }
 
   // ── Oscilloscope ──────────────────────────────────────────────
@@ -3611,6 +4114,7 @@ class App {
 
     const draw = () => {
       this.oscRafId = requestAnimationFrame(draw);
+      if (!this.onScreen.has(canvas)) return;
       this.oscAnalyser!.getFloatTimeDomainData(data);
       hue = (hue + 1.2) % 360;
 
@@ -3693,9 +4197,7 @@ class App {
     const W = canvas.width, H = canvas.height;
     let hue = 200;
     const draw = () => {
-      this.oscRafId = requestAnimationFrame(draw);
-      hue = (hue + 0.4) % 360;
-      const t = Date.now() / 1200;
+      const t = 0; // a still picture: nothing is playing
       ctx.fillStyle = 'rgba(4,2,18,1)';
       ctx.fillRect(0, 0, W, H);
       ctx.strokeStyle = `hsla(${hue},60%,60%,0.09)`;
@@ -3719,7 +4221,29 @@ class App {
     draw();
   }
 
-  private drawOscIdle() { this.startOscIdle(); }
+  // The wave and the little creatures only cost work while they can be seen.
+  private onScreen = new Set<Element>();
+  private screenWatch = new IntersectionObserver(entries => {
+    for (const e of entries) e.isIntersecting ? this.onScreen.add(e.target) : this.onScreen.delete(e.target);
+  });
+
+  // Note pictures are drawn at the exact size they are shown, so they stay sharp.
+  private sizeWatch = new ResizeObserver(entries => {
+    for (const { target } of entries) {
+      if (target.id === 'overview') { this.drawOverview(); continue; }
+      const id = target.id.replace('canvas-', '') as ChannelId;
+      this.drawPianoRoll(id);
+      this.volAuto.draw(id);
+    }
+  });
+
+  private watchCanvases() {
+    this.sizeWatch.disconnect();
+    this.sizeWatch.observe(document.getElementById('overview')!);
+    for (const id of CHANNELS) if (this.canvases[id]) this.sizeWatch.observe(this.canvases[id]);
+    this.screenWatch.observe(this.oscCanvas);
+    this.screenWatch.observe(this.matrixCanvas);
+  }
 
   // ── Matrix oscilloscope ──────────────────────────────────────
 
@@ -3749,6 +4273,7 @@ class App {
     const draw = () => {
       this.matrixRafId = requestAnimationFrame(draw);
       t++;
+      if (t % 2 || !this.onScreen.has(canvas)) return; // half speed is plenty here
       this.oscAnalyser!.getByteFrequencyData(freqData);
       this.oscAnalyser!.getByteTimeDomainData(timeData);
 
@@ -3846,6 +4371,7 @@ class App {
     const draw = () => {
       this.matrixRafId = requestAnimationFrame(draw);
       t++;
+      if (t % 4 || !this.onScreen.has(canvas)) return; // a slow stroll is enough when nothing plays
       ctx.clearRect(0, 0, W, H);
 
       // Big art cycles slowly in idle
@@ -3863,8 +4389,8 @@ class App {
       }
 
       for (const c of creatures) {
-        c.x = (c.x + c.vx + W) % W;
-        c.phase += 0.025;
+        c.x = (c.x + c.vx * 4 + W) % W;
+        c.phase += 0.1;
         const y = H / 2 + Math.sin(c.phase) * 10;
         const sc = VIZ_SCHEMES[this.vizColorIdx];
         const pulse = 0.4 + Math.sin(c.phase) * 0.12;
@@ -3879,85 +4405,44 @@ class App {
     draw();
   }
 
-  // ── Vector grid background ────────────────────────────────────
-
-  private startBgGrid() {
-    const canvas = document.getElementById('bg-canvas') as HTMLCanvasElement;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d')!;
-    let angle = 0;
-
-    const resize = () => { canvas.width = window.innerWidth; canvas.height = window.innerHeight; };
-    resize();
-    window.addEventListener('resize', resize);
-
-    const draw = () => {
-      const W = canvas.width, H = canvas.height;
-      ctx.clearRect(0, 0, W, H);
-
-      const cx = W / 2, cy = H / 2;
-      const spacing = 52;
-      const cols = Math.ceil(W / spacing) + 4;
-      const rows = Math.ceil(H / spacing) + 4;
-
-      ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(angle);
-
-      const dark = document.body.classList.contains('dark');
-      const hColor = dark ? '#00ffee' : '#1a8fff';
-      const vColor = dark ? '#ff00cc' : '#e63030';
-
-      ctx.lineWidth = 0.8;
-      ctx.globalAlpha = 1;
-
-      // Horizontal lines
-      ctx.strokeStyle = hColor;
-      ctx.shadowColor = hColor;
-      ctx.shadowBlur = dark ? 4 : 0;
-      for (let r = -rows; r <= rows; r++) {
-        const y = r * spacing;
-        ctx.beginPath();
-        ctx.moveTo(-cols * spacing, y);
-        ctx.lineTo(cols * spacing, y);
-        ctx.stroke();
-      }
-
-      // Vertical lines
-      ctx.strokeStyle = vColor;
-      ctx.shadowColor = vColor;
-      ctx.shadowBlur = dark ? 4 : 0;
-      for (let c = -cols; c <= cols; c++) {
-        const x = c * spacing;
-        ctx.beginPath();
-        ctx.moveTo(x, -rows * spacing);
-        ctx.lineTo(x, rows * spacing);
-        ctx.stroke();
-      }
-
-      ctx.restore();
-
-      // Slow circular rotation — full rotation every ~60 seconds
-      angle += 0.00017;
-      requestAnimationFrame(draw);
-    };
-    draw();
-  }
-
   // ── Piano Roll drawing ────────────────────────────────────────
 
   private updateAllCanvases() {
-    for (const id of CHANNELS) this.drawPianoRoll(id, this.currentTime);
+    for (const id of CHANNELS) this.drawPianoRoll(id);
+    this.drawOverview();
   }
 
-  private drawPianoRoll(id: ChannelId, playheadTime: number) {
+  /** The line that shows where the music is. It lies over the pictures, so they need no redrawing while a song plays. */
+  private movePlayheads() {
+    const { duration, isPlaying } = this.state;
+    const t = this.currentTime;
+    const place = (name: string, from: number, to: number) => {
+      const line = document.getElementById(`playhead-${name}`);
+      if (!line) return;
+      const at = (t - from) / (to - from);
+      line.hidden = !(duration > 0 && (isPlaying || t > 0) && at >= 0 && at <= 1);
+      line.style.transform = `translateX(${at * 100}%)`;
+    };
+    place('overview', 0, duration);
+    for (const id of CHANNELS) {
+      const zoom = this.pianoRollZoom.get(id);
+      place(id, zoom?.start ?? 0, zoom?.end ?? duration);
+    }
+  }
+
+  private drawPianoRoll(id: ChannelId) {
     const canvas = this.canvases[id];
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    const W = canvas.width, H = canvas.height;
-    ctx.clearRect(0, 0, W, H);
+    const W = canvas.clientWidth, H = canvas.clientHeight;
+    if (!W) return; // not on screen; it is drawn when it shows up
+    const sharp = window.devicePixelRatio || 1;
+    canvas.width = Math.round(W * sharp);
+    canvas.height = Math.round(H * sharp);
+    ctx.scale(sharp, sharp);
+    this.movePlayheads();
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, W, H);
 
@@ -3976,7 +4461,7 @@ class App {
       ctx.fillStyle = '#f8f8ff';
       ctx.fillRect(0, 0, W, H);
       ctx.fillStyle = color + '88';
-      ctx.font = `bold ${isEditing ? 13 : 11}px Tahoma, sans-serif`;
+      ctx.font = `bold ${isEditing ? 13 : 11}px sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillText('no notes yet', W / 2, H / 2 + 4);
       return;
@@ -3988,6 +4473,9 @@ class App {
     const mid  = (lo + hi) / 2;
     lo = Math.max(0, Math.floor(mid - span / 2));
     hi = Math.min(127, Math.ceil(mid + span / 2));
+    // While editing, the rows must not jump under the mouse after every click.
+    const before = this.channelPitchRanges.get(id);
+    if (isEditing && before && before.hi - before.lo >= 24 && notes.every(n => n.midi >= before.lo && n.midi <= before.hi)) ({ lo, hi } = before);
     this.channelPitchRanges.set(id, { lo, hi });
 
     if (isEditing && this.state.bpm > 0) {
@@ -4028,11 +4516,11 @@ class App {
       const y = H - ((n.midi - lo + 1) / (hi - lo + 1)) * H;
       const a = 0.4 + (n.velocity / 127) * 0.55;
       ctx.fillStyle = color + Math.round(a * 255).toString(16).padStart(2, '0');
-      ctx.fillRect(x, y - noteH / 2, w, noteH);
+      ctx.fillRect(x, y, w, noteH);
       if (isEditing && noteH >= 4) {
         ctx.strokeStyle = 'rgba(0,0,0,0.4)';
         ctx.lineWidth = 0.5;
-        ctx.strokeRect(x, y - noteH / 2, w, noteH);
+        ctx.strokeRect(x, y, w, noteH);
       }
     }
 
@@ -4048,27 +4536,18 @@ class App {
         const nh = H / (hi - lo + 1);
         if ([1, 3, 6, 8, 10].includes(pc)) {
           ctx.fillStyle = '#2a2a2a';
-          ctx.fillRect(0, y - nh / 2, KW * 0.65, nh);
+          ctx.fillRect(0, y, KW * 0.65, nh);
         }
         if (pc === 0) {
           ctx.fillStyle = '#333';
-          ctx.font = '7px Tahoma';
+          ctx.font = '9px sans-serif';
           ctx.textAlign = 'right';
-          ctx.fillText(`C${Math.floor(p / 12) - 1}`, KW - 1, y + 2.5);
+          ctx.fillText(`C${Math.floor(p / 12) - 1}`, KW - 1, Math.min(H - 1, y + nh / 2 + 3));
         }
       }
       ctx.strokeStyle = '#aaa';
       ctx.lineWidth = 1;
       ctx.strokeRect(0, 0, KW, H);
-    }
-
-    if (duration > 0 && (this.state.isPlaying || playheadTime > 0)) {
-      const px = timeToX(playheadTime);
-      ctx.strokeStyle = color;
-      ctx.lineWidth   = 2;
-      ctx.globalAlpha = 0.85;
-      ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, H); ctx.stroke();
-      ctx.globalAlpha = 1;
     }
   }
 
@@ -4088,8 +4567,9 @@ class App {
     if (this.state.channels[id].notes.length === 0) { this.setStatus('ok', `${CHANNEL_META[id].label} is already empty.`); return; }
     this.pushHistory();
     this.state.channels[id].notes = [];
-    this.drawPianoRoll(id, this.currentTime);
+    this.updateAllCanvases();
     this.updateNoteCountBadges();
+    this.updateTransportButtons();
     this.setStatus('ok', `Cleared ${CHANNEL_META[id].label}.`);
   }
 
@@ -4118,7 +4598,7 @@ class App {
     };
     attach();
     this.midiAccess.onstatechange = attach; // re-attach on hot-plug
-    this.setStatus('ok', 'MIDI connected. Click "Arm" on a track to play it, then "● Record" to capture.');
+    this.setStatus('ok', 'Keyboard connected. Press Arm on an instrument, then play!');
   }
 
   private handleMIDIMessage(data: Uint8Array) {
@@ -4129,6 +4609,7 @@ class App {
     if (this.midiArmedChannels.size === 0) return;
     const armed = [...this.midiArmedChannels];
 
+    this.ensureSampler();
     const isNoteOn  = status === 0x90 && velocity > 0;
     const isNoteOff = status === 0x80 || (status === 0x90 && velocity === 0);
 
@@ -4148,7 +4629,7 @@ class App {
         for (const ch of armed) {
           this.state.channels[ch].notes.push({ time: rec.startTime, duration: dur, midi: note, velocity: rec.velocity });
           this.state.channels[ch].notes.sort((a, b) => a.time - b.time);
-          this.drawPianoRoll(ch, this.currentTime);
+          this.drawPianoRoll(ch);
         }
         this.updateNoteCountBadges();
       }
@@ -4182,16 +4663,12 @@ class App {
   }
 
   private async toggleMidiRecord() {
-    if (this.midiArmedChannels.size === 0) { this.setStatus('err', 'Arm a channel first: click "Arm" on the track you want to record into.'); return; }
+    if (this.midiArmedChannels.size === 0) { this.setStatus('err', 'Press Arm on the instrument you want to record first.'); return; }
     if (this.midiRecording) { this.setMidiRecording(false); this.setStatus('ok', 'Recording stopped.'); return; }
     // Start the song rolling (from the current playhead) so your playing is
     // captured in time. Loop so a take keeps cycling until you stop. Works even
     // on a totally empty track (allowEmpty gives it a clock).
-    if (!this.loopEnabled) {
-      this.loopEnabled = true;
-      document.getElementById('loop-btn')?.classList.add('active');
-      if (this.scheduler) this.scheduler.loop = true;
-    }
+    this.setPlayMode('loop');
     if (!this.state.isPlaying) {
       await this.countIn();          // 1-bar count-in before recording
       await this.startPlayback(true);
@@ -4221,12 +4698,8 @@ class App {
   // or hit the record/jam button again.
   private async toggleJamLoop() {
     if (this.midiRecording) { this.setMidiRecording(false); this.setStatus('ok', 'Recording stopped.'); return; }
-    if (this.midiArmedChannels.size === 0) { this.setStatus('err', 'Arm a channel for MIDI first (its MIDI button).'); return; }
-    if (!this.loopEnabled) {
-      this.loopEnabled = true;
-      document.getElementById('loop-btn')?.classList.add('active');
-      if (this.scheduler) this.scheduler.loop = true;
-    }
+    if (this.midiArmedChannels.size === 0) { this.setStatus('err', 'Press Arm on an instrument first.'); return; }
+    this.setPlayMode('loop');
     this.currentTime = 0;
     if (this.state.isPlaying) this.seekTo(0);
     else {
@@ -4295,12 +4768,12 @@ class App {
     }
 
     // Hide the WAV export button entirely (paid feature).
-    if (this.wavBtn) this.wavBtn.style.display = 'none';
+    for (const id of ['wav-btn', 'wav-loop-btn', 'layers-btn', 'jingles-save', 'save-project-btn']) document.getElementById(id)!.style.display = 'none';
   }
 
   private formatTime(s: number): string {
     const m = Math.floor(s / 60), sec = Math.floor(s % 60);
-    return `${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}`;
+    return `${m}:${String(sec).padStart(2,'0')}`;
   }
 
   private updateTimeDisplay(t: number) {
@@ -4309,18 +4782,22 @@ class App {
 
   private updateTransportButtons() {
     const hasNotes = CHANNELS.some(id => this.state.channels[id].notes.length > 0);
-    const hasSF2   = this.state.sf2 !== null;
-    const canRegen = this.lastGenConfig !== null;
-    this.playBtn.disabled    = !hasNotes || !hasSF2;
+    const canRegen = this.song.config !== null;
+    document.body.classList.toggle('has-song', hasNotes);
+    document.getElementById('gen-btn')!.textContent = hasNotes ? 'Make another' : 'Make a song';
+    (document.getElementById('save-btn') as HTMLButtonElement).disabled = !hasNotes;
+    for (const id of ['wav-loop-btn', 'layers-btn', 'jingles-save']) (document.getElementById(id) as HTMLButtonElement).disabled = this.exporting;
+    this.scrambleBtn.disabled = !hasNotes;
+    this.playBtn.disabled    = !hasNotes;
     this.stopBtn.disabled    = !this.state.isPlaying;
     this.restartBtn.disabled = !hasNotes;
     this.downloadBtn.disabled= !hasNotes;
-    this.wavBtn.disabled     = !hasNotes || !hasSF2;
+    this.wavBtn.disabled     = !hasNotes || this.exporting;
     this.humanizeBtn.disabled= !hasNotes;
-    this.playBtn.textContent = this.state.isPlaying ? '||' : '>';
+    this.playBtn.innerHTML = this.state.isPlaying ? ICON.pause : ICON.play;
     this.playBtn.setAttribute('aria-label', this.state.isPlaying ? 'Pause' : 'Play');
-    this.playBtn.setAttribute('aria-pressed', String(this.state.isPlaying));
     this.playBtn.classList.toggle('playing', this.state.isPlaying);
+    document.body.classList.toggle('playing', this.state.isPlaying); // wakes the background animations
     for (const id of CHANNELS) {
       if (this.regenBtns[id])    this.regenBtns[id].disabled    = !canRegen;
       if (this.exportChBtns[id]) this.exportChBtns[id].disabled = !hasNotes;
@@ -4331,7 +4808,7 @@ class App {
       }
     }
     // Enable global post-gen buttons when any notes exist
-    for (const name of ['global-swing','global-compress','global-swell','global-doubletime','global-halftime']) {
+    for (const name of ['global-swing','global-compress','global-swell','global-doubletime','global-halftime','global-quantize']) {
       const btn = document.getElementById(name) as HTMLButtonElement | null;
       if (btn) btn.disabled = !hasNotes;
     }

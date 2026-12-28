@@ -1,99 +1,137 @@
 import { SF2Sampler } from '../sf2/SF2Sampler';
+import { Scheduler } from '../engine/Scheduler';
 import type { AppState, SF2ParsedData, ChannelId } from '../types';
 import { CHANNELS } from '../types';
 
-function audioBufferToWav(buffer: AudioBuffer): ArrayBuffer {
-  const numCh = 2;
-  const sr = buffer.sampleRate;
-  const len = buffer.length;
-  const bps = 2;
-  const dataSize = len * numCh * bps;
-  const view = new DataView(new ArrayBuffer(44 + dataSize));
+const SAMPLE_RATE = 44100;
+const TAIL_S = 2.5;
 
-  const w = (off: number, s: string) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };
-  w(0, 'RIFF'); view.setUint32(4, 36 + dataSize, true);
-  w(8, 'WAVE'); w(12, 'fmt '); view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); view.setUint16(22, numCh, true);
-  view.setUint32(24, sr, true); view.setUint32(28, sr * numCh * bps, true);
-  view.setUint16(32, numCh * bps, true); view.setUint16(34, 16, true);
-  w(36, 'data'); view.setUint32(40, dataSize, true);
-
-  const ch0 = buffer.getChannelData(0);
-  const ch1 = buffer.numberOfChannels > 1 ? buffer.getChannelData(1) : ch0;
-  let off = 44;
-  for (let i = 0; i < len; i++) {
-    const s0 = Math.max(-1, Math.min(1, ch0[i]));
-    const s1 = Math.max(-1, Math.min(1, ch1[i]));
-    view.setInt16(off,     s0 < 0 ? s0 * 32768 : s0 * 32767, true);
-    view.setInt16(off + 2, s1 < 0 ? s1 * 32768 : s1 * 32767, true);
-    off += 4;
-  }
-  return view.buffer;
+export interface RenderOptions {
+  state: Pick<AppState, 'channels' | 'duration' | 'bpm'>;
+  channelVolumes: Partial<Record<ChannelId, number>>;
+  channelPans: Partial<Record<ChannelId, number>>;
+  sf2List: SF2ParsedData[];
+  channelSF2Idx?: Partial<Record<ChannelId, number>>;
+  reverbWet?: number;
+  reverbDecay?: number;
+  swing?: number;
+  /** Volume drawn over time for a channel, or undefined when it has none. */
+  automation?: (id: ChannelId) => ((t: number) => number) | undefined;
+  /** Render only these channels. */
+  only?: ChannelId[];
+  /** Cut to the exact song length, with the ringing end carried over into the start. */
+  loop?: boolean;
+  onProgress?: (fraction: number) => void;
 }
 
-export async function exportWAV(
-  state: AppState,
-  channelVolumes: Record<string, number>,
-  channelPans: Record<string, number>,
-  masterVolume: number,
-  reverbWet: number,
-  reverbDecay: number,
-  onProgress: (pct: number) => void,
-  sf2List?: SF2ParsedData[],
-  channelSF2Idx?: Partial<Record<ChannelId, number>>,
-  filename?: string,
-): Promise<void> {
-  const primarySF2 = sf2List?.[0] ?? state.sf2;
-  if (!primarySF2) throw new Error('No SF2 loaded');
+export interface Rendered { left: Float32Array; right: Float32Array; sampleRate: number; loop: boolean; }
 
-  const sr = 44100;
-  const renderDuration = state.duration + 2.5;
-  const offlineCtx = new OfflineAudioContext(2, Math.ceil(sr * renderDuration), sr);
-  const sampler = new SF2Sampler(offlineCtx as unknown as AudioContext, primarySF2);
+export async function renderSong(o: RenderOptions): Promise<Rendered> {
+  if (o.sf2List.length === 0) throw new Error('No sounds loaded');
+  const { state } = o;
+  const songFrames = Math.round(state.duration * SAMPLE_RATE);
+  // A loop starts with a run-up: the end of the song, played first and then cut
+  // off. So the loop's first moments hold the echoes and long notes of its end.
+  const longest = CHANNELS.reduce((max, id) => (state.channels[id]?.notes ?? []).reduce((m, n) => Math.max(m, n.duration), max), 0);
+  const runUp = o.loop ? Math.round(Math.min(state.duration, longest + TAIL_S + (o.reverbWet ? o.reverbDecay ?? 1.5 : 0)) * SAMPLE_RATE) : 0;
+  const start = runUp / SAMPLE_RATE;
+  const passStarts = o.loop ? [start - state.duration, start] : [0];
+  const frames = o.loop ? runUp + songFrames : Math.ceil((state.duration + TAIL_S) * SAMPLE_RATE);
+  const ctx = new OfflineAudioContext(2, Math.max(1, frames), SAMPLE_RATE);
+  const sampler = new SF2Sampler(ctx as unknown as AudioContext, o.sf2List[0]);
+  for (const font of o.sf2List.slice(1)) sampler.addSF2(font);
 
-  if (sf2List && sf2List.length > 1) {
-    for (let i = 1; i < sf2List.length; i++) sampler.addSF2(sf2List[i]);
-  }
-  if (channelSF2Idx) {
-    for (const [id, idx] of Object.entries(channelSF2Idx)) {
-      if (idx != null) sampler.setChannelSF2(id as ChannelId, idx);
-    }
-  }
-
-  sampler.setVolume(masterVolume);
+  sampler.setVolume(1);
   for (const id of CHANNELS) {
-    sampler.setChannelVolume(id, channelVolumes[id] ?? 1);
-    sampler.setChannelPan(id, channelPans[id] ?? 0);
+    sampler.setChannelSF2(id, o.channelSF2Idx?.[id] ?? 0);
+    const volume = o.channelVolumes[id] ?? 1;
+    sampler.setChannelVolume(id, volume);
+    sampler.setChannelPan(id, o.channelPans[id] ?? 0);
+    const curve = o.automation?.(id);
+    if (curve) for (const from of passStarts) sampler.automateChannelVolume(id, t => volume * curve(t), state.duration, from);
   }
-  if (reverbWet > 0) sampler.setReverbAmount(reverbWet, reverbDecay);
+  if (o.reverbWet) sampler.setReverbAmount(o.reverbWet, o.reverbDecay);
 
-  let total = 0;
-  for (const id of CHANNELS) total += state.channels[id]?.notes.length ?? 0;
-  let scheduled = 0;
-
-  for (const id of CHANNELS) {
-    const ch = state.channels[id];
-    if (!ch || ch.muted) continue;
-    for (const note of ch.notes) {
-      if (note.time < renderDuration) {
-        sampler.playNote(ch.presetIndex, note.midi, note.velocity, note.time, note.duration, id);
+  const notes: { at: number; play: () => void }[] = [];
+  for (const from of passStarts) {
+    for (const id of CHANNELS) {
+      const ch = state.channels[id];
+      if (!ch || ch.muted || (o.only && !o.only.includes(id))) continue;
+      for (const n of ch.notes) {
+        if (n.time >= state.duration) continue;
+        const at = n.time + Scheduler.swingOffset(n.time, id, state.bpm, o.swing ?? 0) + from;
+        if (at < 0) continue;
+        notes.push({ at, play: () => sampler.playNote(ch.presetIndex, n.midi, n.velocity, at, n.duration, id) });
       }
-      scheduled++;
-      if (scheduled % 200 === 0) onProgress(0.1 + (scheduled / total) * 0.4);
     }
   }
 
-  onProgress(0.5);
-  const buffer = await offlineCtx.startRendering();
-  onProgress(0.85);
+  // The browser works on every note it knows about, even the silent ones, so a
+  // whole song at once takes minutes. Hand the notes over a second at a time.
+  notes.sort((a, b) => a.at - b.at);
+  let next = 0;
+  const playUntil = (t: number) => { while (next < notes.length && notes[next].at < t) notes[next++].play(); };
+  const length = frames / SAMPLE_RATE;
+  if (typeof ctx.suspend === 'function') {
+    playUntil(2);
+    for (let t = 1; t < length; t++) {
+      void ctx.suspend(t).then(() => {
+        playUntil(t + 2);
+        o.onProgress?.(0.9 * t / length);
+        void ctx.resume();
+      });
+    }
+  } else {
+    playUntil(Infinity);
+  }
+  const buffer = await ctx.startRendering();
+  o.onProgress?.(0.9);
+    return {
+    left: buffer.getChannelData(0).slice(runUp),
+    right: buffer.getChannelData(1).slice(runUp),
+    sampleRate: SAMPLE_RATE,
+    loop: !!o.loop,
+  };
+}
 
-  const wavData = audioBufferToWav(buffer);
-  const blob = new Blob([wavData], { type: 'audio/wav' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url; a.download = filename ?? `bloopmaker_${Date.now()}.wav`;
-  document.body.appendChild(a); a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  onProgress(1.0);
+/** Gain that brings the loudest moment just under full volume. */
+export function normalizingGain(r: Pick<Rendered, 'left' | 'right'>, target = 0.89): number {
+  let peak = 0;
+  for (const side of [r.left, r.right]) for (const v of side) peak = Math.max(peak, Math.abs(v));
+  return peak > 0.0001 ? target / peak : 1;
+}
+
+/** 16-bit stereo WAV. Loops also carry a "smpl" chunk, which some game engines read as loop points. */
+export function encodeWav(r: Rendered, gain = 1): Uint8Array {
+  const frames = r.left.length;
+  const dataSize = frames * 4;
+  const smplSize = r.loop ? 68 : 0;
+  const bytes = new Uint8Array(44 + dataSize + smplSize);
+  const view = new DataView(bytes.buffer);
+  const tag = (at: number, s: string) => { for (let i = 0; i < s.length; i++) bytes[at + i] = s.charCodeAt(i); };
+  const u32 = (at: number, v: number) => view.setUint32(at, v, true);
+  const u16 = (at: number, v: number) => view.setUint16(at, v, true);
+
+  tag(0, 'RIFF'); u32(4, bytes.length - 8); tag(8, 'WAVE');
+  tag(12, 'fmt '); u32(16, 16); u16(20, 1); u16(22, 2);
+  u32(24, r.sampleRate); u32(28, r.sampleRate * 4); u16(32, 4); u16(34, 16);
+  tag(36, 'data'); u32(40, dataSize);
+
+  let at = 44;
+  for (let i = 0; i < frames; i++) {
+    for (const v of [r.left[i], r.right[i]]) {
+      view.setInt16(at, Math.round(Math.max(-1, Math.min(1, v * gain)) * 32767), true);
+      at += 2;
+    }
+  }
+
+  if (r.loop) {
+    tag(at, 'smpl'); u32(at + 4, 60);
+    u32(at + 16, Math.round(1e9 / r.sampleRate)); // nanoseconds per sample
+    u32(at + 20, 60);                             // middle C
+    u32(at + 36, 1);                              // one loop
+    u32(at + 52, 0);                              // from the first frame
+    u32(at + 56, frames - 1);                     // to the last frame
+  }
+  return bytes;
 }

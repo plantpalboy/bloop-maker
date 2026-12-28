@@ -21,6 +21,8 @@ export interface GenConfig {
   arpStyle?: string;
   extraChannelRoles?: { extra1?: string; extra2?: string; extra3?: string };
   seed?: number; // pass original seed to reproduce the same song structure
+  take?: number; // same seed + a different take = same chords and hook, freshly played notes
+  fixedBpm?: number; // exact tempo, skipping the small random drift (for adding to an existing song)
 }
 
 export interface GenResult {
@@ -30,9 +32,10 @@ export interface GenResult {
   seed: number;
   motifIntervals: number[]; // degree offsets of primary motif (for inspector)
   metricMod: boolean;       // true if this song uses double-time in chorus
+  scaleType: ScaleType;     // the scale actually used, also when the config left it open
 }
 
-const SCALES: Record<ScaleType, number[]> = {
+export const SCALES: Record<ScaleType, number[]> = {
   minor:          [0, 2, 3, 5, 7, 8, 10],
   mixolydian:     [0, 2, 4, 5, 7, 9, 10],
   lydian:         [0, 2, 4, 6, 7, 9, 11],
@@ -347,6 +350,8 @@ class RNG {
   }
   int(n: number) { return Math.floor(this.next() * n); }
   pick<T>(a: T[]): T { return a[this.int(a.length)]; }
+  /** Jump to a different, still repeatable, stream of numbers. */
+  branch(n: number) { this.s = (this.s ^ Math.imul(n, 0x9E3779B1)) >>> 0 || 1; }
   weighted<T>(items: { value: T; w: number }[]): T {
     if (items.length === 0) throw new Error('weighted: empty array');
     const total = items.reduce((s, i) => s + i.w, 0);
@@ -1351,7 +1356,8 @@ export function generate(config: GenConfig): GenResult {
   const DEFAULT_BPM_MAP: Record<GenMode, number> = { ambient: 65, mid: 130, battle: 148, jazzy: 105, funky: 120, silly: 170, weird: 100 };
   const baseBpm = config.bpm ?? DEFAULT_BPM_MAP[config.mode];
   const bpmJitter = (rng.next() - 0.5) * baseBpm * 0.10; // ±10% jitter
-  const bpm = Math.round(baseBpm + bpmJitter);
+  const driftedBpm = Math.round(baseBpm + bpmJitter);
+  const bpm = config.fixedBpm ?? driftedBpm;
   const beatDur = 60 / bpm;
   const barDur  = 4 * beatDur;
 
@@ -1395,9 +1401,9 @@ export function generate(config: GenConfig): GenResult {
 
   // ── Improvement #2: Brightness bias + BPM coupling ────────────
   let brightness: number;
-  if (bpm > 130) {
+  if (driftedBpm > 130) {
     brightness = 0.7 + rng.next() * 0.3;
-  } else if (bpm < 80) {
+  } else if (driftedBpm < 80) {
     brightness = rng.next() * 0.4;
   } else {
     brightness = 0.3 + rng.next() * 0.5;
@@ -1581,6 +1587,9 @@ export function generate(config: GenConfig): GenResult {
   // For minor/dorian: Picardy third on final chord
   const canBorrowChord = (scaleType === 'major' || scaleType === 'lydian' || scaleType === 'mixolydian');
   const borrowProbability = 0.22; // ~1 in 4-5 tension bars gets a borrowed chord color
+
+  // Everything above (chords, hook, structure) belongs to the seed. A new take only re-rolls the playing.
+  if (config.take) rng.branch(config.take);
 
   for (let bar = 0; bar < config.bars; bar++) {
     const barStart = bar * barDur;
@@ -2519,6 +2528,6 @@ export function generate(config: GenConfig): GenResult {
       pad:    normalizeVel(finalPad),
       extra1: normalizeVel(extra1), extra2: normalizeVel(extra2), extra3: normalizeVel(extra3),
     },
-    duration: config.bars * barDur, bpm, seed, motifIntervals, metricMod: metricModActive,
+    duration: config.bars * barDur, bpm, seed, motifIntervals, metricMod: metricModActive, scaleType,
   };
 }

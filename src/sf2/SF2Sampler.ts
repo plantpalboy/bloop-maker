@@ -114,6 +114,15 @@ export class SF2Sampler {
     if (g) g.gain.value = Math.max(0, Math.min(1, v));
   }
 
+  /** Draw a volume curve ahead of time (for WAV export). */
+  automateChannelVolume(id: ChannelId, volumeAt: (t: number) => number, duration: number, offset = 0): void {
+    const g = this.channelGains.get(id);
+    if (!g) return;
+    for (let t = Math.max(0, Math.ceil(-offset / 0.05) * 0.05); t <= duration; t += 0.05) {
+      g.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, volumeAt(t))), offset + t);
+    }
+  }
+
   setChannelPan(id: ChannelId, pan: number): void {
     const p = this.channelPans.get(id);
     if (p) p.pan.setTargetAtTime(Math.max(-1, Math.min(1, pan)), this.ctx.currentTime, 0.05);
@@ -241,6 +250,10 @@ export class SF2Sampler {
 
     const buf = this.ctx.createBuffer(1, len, hdr.sampleRate);
     const out = buf.getChannelData(0);
+    if (sf2.renderSample) {
+      sf2.renderSample(zone.sampleIndex).forEach((v, i) => { out[i] = v / 32768; });
+      return buf;
+    }
     const byteOffset = sf2.sampleDataOffset + hdr.start * 2;
     const available  = Math.floor((sf2.sampleDataBuffer.byteLength - byteOffset) / 2);
     const safeLen    = Math.min(len, available);
@@ -317,7 +330,9 @@ export class SF2Sampler {
     src.stop(releaseEnd + 0.05);
     this.activeNodes.push(src);
 
-    if (this.activeNodes.length > 512) this.activeNodes.splice(0, 128);
+    // Forget finished notes, so stopAll always reaches everything still queued,
+    // and unplug them, so they stop costing work.
+    src.onended = () => { gain.disconnect(); const i = this.activeNodes.indexOf(src); if (i >= 0) this.activeNodes.splice(i, 1); };
   }
 
   // ── Real-time MIDI play (held until noteOff) ───────────────────
