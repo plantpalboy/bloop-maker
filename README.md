@@ -11,14 +11,16 @@
 ## What it does
 
 1. **Pick a mood.** Cozy town, boss fight, spooky, silly and eight more. A new song starts playing right away.
-2. **Nudge it.** Happier, darker, faster, calmer, longer, without drums, with new sounds.
+2. **Nudge it.** Happier, darker, faster, calmer, longer, without drums, with new sounds. Or press **wreck it** and **drop a beat** to break it on purpose.
 3. **Save it.** A loop for your game, a full song for a video, or MIDI for other music programs.
 
 Also:
 
 - **Game sounds that match the song:** coin, level up, secret, checkpoint, ouch and game over, in the same key.
 - **Calm, normal and danger loops** of the same song, all the same length, so a game can fade between them.
-- **Song shelf:** songs you keep stay in your browser.
+- **A tape cover for every song,** drawn by its own notes.
+- **Everything in one zip:** song, loops, MIDI, cover and project, to keep or pass on.
+- **Song shelf:** your songs stay in your browser, and the last one is waiting when you come back.
 - **Share a song as a link.** The link holds the recipe, so nothing is uploaded.
 - **Chip sounds are built in.** You can still load your own `.sf2` soundfonts.
 
