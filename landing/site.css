@@ -36,7 +36,8 @@ main > section { max-width: 1080px; margin: 0 auto; padding: 28px 20px 44px; }
 
 .player { margin-top: 18px; padding: 16px; background: var(--card); border: 2px solid var(--ink); border-radius: 18px; }
 .now { font: 24px/1.2 var(--title); } .now b { font-weight: 400; }
-.picture { position: relative; overflow: hidden; margin: 12px 0 16px; height: 90px; border-radius: 10px; background: #fff; }
+.art { display: flex; gap: 12px; margin: 12px 0 16px; } #cover { flex: none; width: 90px; height: 90px; border-radius: 6px; }
+.picture { position: relative; overflow: hidden; flex: 1; min-width: 0; height: 90px; border-radius: 10px; background: #fff; }
 .picture canvas { display: block; width: 100%; height: 100%; }
 .playhead { position: absolute; inset: 0; border-left: 3px solid var(--ink); transition: transform 50ms linear; }
 .buttons { display: flex; flex-wrap: wrap; gap: 12px; }

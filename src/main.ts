@@ -20,6 +20,7 @@ import { buildChipFont, chipPresetIndex, CHIP_FONT_NAME } from './sf2/ChipFont';
 import { decodeRecipe, encodeRecipe, type Recipe } from './share/recipe';
 import { songTitle } from './generator/titles';
 import { drawSongPicture } from './ui/songPicture';
+import { drawCover, drawThumb, type CoverSong } from './ui/cover';
 import { makeZip } from './share/zip';
 import { Shelf } from './ui/shelf';
 import { findVibe, pixelIcon, soundsForMode, SURPRISE_ICON, VIBES, type SoundSet, type Vibe } from './ui/vibes';
@@ -448,6 +449,7 @@ class App {
     this.root.innerHTML = `
       ${this.renderFAQModal()}
       ${this.renderShareModal()}
+      ${this.renderCoverModal()}
       <input type="file" id="load-project-input" accept=".bloop" style="display:none">
 
       <div class="win-titlebar">
@@ -586,9 +588,12 @@ class App {
             <button id="jingles-save" class="chip-save" title="Download all ${JINGLES.length} as WAV files in one zip">Save all ${JINGLES.length}</button>
             <button id="jingle-save" class="chip-save" hidden></button>
           </div>
+          <div class="picture-row">
+          <button id="cover-btn" class="cover-btn" title="The tape cover. The notes of this song draw it"><canvas id="cover-thumb" width="98" height="98"></canvas><span class="sr-only">Open the tape cover of this song</span></button>
           <div class="overview-wrap">
             <canvas id="overview" width="1000" height="96" role="img" aria-label="Picture of the whole song. Click to jump to a spot."></canvas>
             <div class="playhead" id="playhead-overview" hidden></div>
+          </div>
           </div>
         </section>
 
@@ -1161,6 +1166,23 @@ class App {
       </div>
       ${this.renderAboutModal()}
     `;
+  }
+
+  private renderCoverModal(): string {
+    return `
+      <div id="cover-modal" class="modal-overlay" role="dialog" aria-modal="true" aria-label="Tape cover">
+        <div class="modal-window" style="max-width:560px">
+          <div class="modal-titlebar">
+            <span class="modal-title-text">Tape cover</span>
+            <button class="modal-close" id="cover-close">Close</button>
+          </div>
+          <div class="modal-body">
+            <canvas id="cover-big" width="1000" height="1000" role="img" aria-label="The cover of this song"></canvas>
+            <p>No other song gets this one. High notes and jumps tear the picture, the tune walks the pen, the bass grows the teeth.</p>
+            <button id="cover-save" class="btn-save">Save picture</button>
+          </div>
+        </div>
+      </div>`;
   }
 
   private renderShareModal(): string {
@@ -3742,7 +3764,7 @@ class App {
         this.setStatus('ok', `${label} saved on its own.`);
       } else if (kind === 'pack') {
         const text = (t: string) => new TextEncoder().encode(t);
-        const midi = buildMIDI(this.state.channels, this.state.bpm, this.channelVolValues), project = this.projectFile();
+        const midi = buildMIDI(this.state.channels, this.state.bpm, this.channelVolValues), project = this.projectFile(), cover = await this.coverFile();
         const { title, code } = this.song;
         const once = await renderSong({ ...base, onProgress: f => progress(f / 2) });
         const loop = await renderSong({ ...base, loop: true, onProgress: f => progress(0.5 + f / 2) });
@@ -3750,6 +3772,7 @@ class App {
           { name: `${name}.wav`, data: encodeWav(once, normalizingGain(once)) },
           { name: `${name}-loop.wav`, data: encodeWav(loop, normalizingGain(loop)) },
           { name: `${name}.mid`, data: midi },
+          { name: `${name}-cover.png`, data: cover },
           { name: `${name}.bloop`, data: project },
           { name: 'READ ME.txt', data: text(`${title}\n\nThis song is yours. Use it, sell it, chop it up, burn it to a tape. No credit needed.\nIf you loaded your own soundfont, its license counts too.\n\nThe .bloop file opens in Bloop Maker, so anyone you hand this to can change it.\n${code ? `\nSong code, for sending by hand:\n${code}\n` : ''}`) },
         ]), `${name}-everything.zip`, 'application/zip');
@@ -3901,6 +3924,11 @@ class App {
     on('info-btn', () => this.exportSessionNotes());
 
     // Sharing
+    const cover = document.getElementById('cover-modal')!;
+    on('cover-btn', () => { drawCover(document.getElementById('cover-big') as HTMLCanvasElement, this.coverSong()); cover.classList.add('open'); document.getElementById('cover-save')!.focus(); });
+    on('cover-close', () => { cover.classList.remove('open'); document.getElementById('cover-btn')!.focus(); });
+    on('cover-save', async () => { this.saveFile(await this.coverFile(), `${this.fileName()}-cover.png`, 'image/png'); this.setStatus('ok', 'Cover saved. Print it, fold it, put it on a tape.'); });
+
     const share = document.getElementById('share-modal')!;
     on('share-close', () => share.classList.remove('open'));
     share.addEventListener('click', e => { if (e.target === share) share.classList.remove('open'); });
@@ -4163,7 +4191,37 @@ class App {
     setTimeout(() => URL.revokeObjectURL(url), 10_000); // give the browser time to start the download
   }
 
+  private coverSong(): CoverSong {
+    const c = this.song.config;
+    const facts = [c ? `${NOTE_NAMES[c.key]} ${this.song.scale ? SCALE_WORDS[this.song.scale] : ''}` : '', `${Math.round(this.state.bpm)} BPM`, c ? `no. ${c.seed}` : ''];
+    return {
+      title: this.song.title || 'Untitled', facts: facts.filter(Boolean).join('  /  '), seed: c?.seed ?? 0,
+      icon: findVibe(this.song.vibe)?.icon ?? SURPRISE_ICON, parts: this.state.channels, duration: this.state.duration, bpm: this.state.bpm || 120,
+    };
+  }
+
+  private async coverFile(): Promise<Uint8Array> {
+    const canvas = document.createElement('canvas');
+    drawCover(canvas, this.coverSong());
+    const blob = await new Promise<Blob>((done, fail) => canvas.toBlob(b => (b ? done(b) : fail(new Error('no picture'))), 'image/png'));
+    return new Uint8Array(await blob.arrayBuffer());
+  }
+
+  private thumbNote = -1;
+
+  /** The little cover tears itself up while the song plays, one tune note at a time. */
+  private drawThumb(always = false) {
+    const canvas = document.getElementById('cover-thumb') as HTMLCanvasElement;
+    if (!this.state.duration) return;
+    const still = !this.state.isPlaying || matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const beat = still ? -1 : Math.floor(this.currentTime / (60 / (this.state.bpm || 120)));
+    if (!always && (beat === this.thumbNote || !this.onScreen.has(canvas))) return;
+    this.thumbNote = beat;
+    drawThumb(canvas, this.coverSong(), still ? Infinity : this.currentTime);
+  }
+
   private drawOverview() {
+    this.drawThumb(true);
     drawSongPicture(document.getElementById('overview') as HTMLCanvasElement, this.state.channels, this.state.duration);
     this.movePlayheads();
   }
@@ -4313,6 +4371,7 @@ class App {
     for (const id of CHANNELS) if (this.canvases[id]) this.sizeWatch.observe(this.canvases[id]);
     this.screenWatch.observe(this.oscCanvas);
     this.screenWatch.observe(this.matrixCanvas);
+    this.screenWatch.observe(document.getElementById('cover-thumb')!);
   }
 
   // ── Matrix oscilloscope ──────────────────────────────────────
@@ -4494,6 +4553,7 @@ class App {
       line.style.transform = `translateX(${at * 100}%)`;
     };
     place('overview', 0, duration);
+    this.drawThumb();
     for (const id of CHANNELS) {
       const zoom = this.pianoRollZoom.get(id);
       place(id, zoom?.start ?? 0, zoom?.end ?? duration);

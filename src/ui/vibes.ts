@@ -20,7 +20,7 @@ export interface Vibe {
   icon: string[]; // pixel art, one letter per colour in INK
 }
 
-const INK: Record<string, string> = {
+export const INK: Record<string, string> = {
   k: '#2b2140', w: '#ffffff', r: '#ff4f6d', o: '#ff9430', y: '#ffd640', g: '#37c871',
   b: '#2f9df4', p: '#7b4dff', n: '#96602f', c: '#9fe4ff', s: '#8d97ab',
 };

@@ -87,7 +87,12 @@ input[type="checkbox"]:checked::after { left: 3px; top: 2px; width: 10px; height
 .btn-star svg { width: 16px; height: 16px; opacity: 0.45; }
 .btn-star[aria-pressed="true"] { background: #ffe07a; color: #4a3000; border-color: #c99a1c; }
 .btn-star[aria-pressed="true"] svg { opacity: 1; }
-.overview-wrap { margin-top: 12px; position: relative; overflow: hidden; border-radius: 10px; }
+/* The cover: a square picture this song tore up itself. */
+.picture-row { display: flex; gap: 10px; margin-top: 12px; }
+.cover-btn, .cover-btn:active:not(:disabled) { flex: none; width: 98px; height: 98px; padding: 0; border-radius: 4px; overflow: hidden; border: 1px solid var(--b-btn); }
+.cover-btn canvas { display: block; width: 100%; height: 100%; }
+#cover-big { display: block; width: min(100%, 62vh); aspect-ratio: 1; margin: 0 auto 12px; }
+.overview-wrap { flex: 1; min-width: 0; position: relative; overflow: hidden; border-radius: 10px; }
 .playhead { position: absolute; inset: 0; pointer-events: none; will-change: transform; transition: transform 50ms linear; border-left: 2px solid var(--acc); }
 .ch-canvas-wrap { overflow: hidden; }
 #overview { display: block; width: 100%; height: 96px; border-radius: 10px; background: var(--win); border: 1px solid var(--b-card); cursor: pointer; }
@@ -240,7 +245,7 @@ body.dark .player, body.dark .save-menu, body.dark .win-dropdown, body.dark .win
   .song-card { display: flex; flex-direction: column; }
   .song-card .sounds-row { order: 1; }
   .song-card .chip-row:not(.sounds-row) { order: 2; }
-  .song-card .overview-wrap { order: 3; }
+  .song-card .picture-row { order: 3; }
   .vibe-text b { font-size: 14px; }
   .btn-surprise, .go-row .btn-generate { flex: 1; margin: 0; padding-inline: 8px; }
   .ch-top { grid-template-columns: minmax(0, 1fr); }

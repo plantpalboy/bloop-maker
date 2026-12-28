@@ -5,7 +5,7 @@ import './site.css';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const moods = [...document.querySelectorAll<HTMLButtonElement>('[data-mood]')];
 const player = $('player'), title = $('title'), toggle = $<HTMLButtonElement>('toggle');
-const canvas = $<HTMLCanvasElement>('picture'), playhead = $('playhead');
+const canvas = $<HTMLCanvasElement>('picture'), cover = $<HTMLCanvasElement>('cover'), playhead = $('playhead');
 
 type Live = typeof import('./live');
 let live: Promise<Live> | undefined;
@@ -32,7 +32,7 @@ async function play(mood: string) {
     const engine = await load();
     if (mood !== current) return; // another button was pressed meanwhile
     player.hidden = false;
-    const song = engine.play(audio, mood, canvas, f => { playhead.style.transform = `translateX(${f * 100}%)`; });
+    const song = engine.play(audio, mood, canvas, cover, f => { playhead.style.transform = `translateX(${f * 100}%)`; });
     title.textContent = song.title;
     $<HTMLAnchorElement>('open').href = `./app/#song=${song.code}&from=site`;
     document.body.style.setProperty('--beat', `${(song.bpm > 133 ? 120 : 60) / song.bpm}s`); // everyone hops on the beat
@@ -53,5 +53,5 @@ toggle.addEventListener('click', async () => {
   playing ? engine.pause() : engine.resume();
   setPlaying(!playing);
 });
-addEventListener('resize', async () => { if (live) (await live).redraw(canvas); });
+addEventListener('resize', async () => { if (live) (await live).redraw(canvas, cover); });
 $('open').addEventListener('click', async () => { if (playing) { (await load()).pause(); setPlaying(false); } });

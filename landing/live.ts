@@ -8,6 +8,7 @@ import { buildChipFont, chipPresetIndex } from '../src/sf2/ChipFont';
 import { SF2Sampler } from '../src/sf2/SF2Sampler';
 import { decodeRecipe, encodeRecipe } from '../src/share/recipe';
 import { CHANNELS, type AppState, type ChannelId, type ChannelState } from '../src/types';
+import { drawThumb, type CoverSong } from '../src/ui/cover';
 import { drawSongPicture } from '../src/ui/songPicture';
 import { findVibe } from '../src/ui/vibes';
 
@@ -17,9 +18,11 @@ let scheduler: Scheduler | null = null;
 let sampler: SF2Sampler | null = null;
 let song: Pick<AppState, 'channels' | 'duration' | 'bpm'> | null = null;
 let at = 0;
+let art: CoverSong | null = null;
+let beat = -1;
 
 /** Write a new song for a mood and play it. Returns its name and the code that remakes it in the app. */
-export function play(ctx: AudioContext, moodId: string, canvas: HTMLCanvasElement, onTime: (fraction: number) => void) {
+export function play(ctx: AudioContext, moodId: string, canvas: HTMLCanvasElement, cover: HTMLCanvasElement, onTime: (fraction: number) => void) {
   const mood = findVibe(moodId)!;
   const code = encodeRecipe({
     title: songTitle(), vibe: mood.id, sounds: mood.sounds,
@@ -39,12 +42,22 @@ export function play(ctx: AudioContext, moodId: string, canvas: HTMLCanvasElemen
   }
   song = { channels, duration: made.duration, bpm: made.bpm };
   drawSongPicture(canvas, channels, made.duration);
+  art = { title: recipe.title, facts: '', seed: made.seed, icon: mood.icon, parts: channels, duration: made.duration, bpm: made.bpm };
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  drawThumb(cover, art, still ? Infinity : 0);
+  beat = -1;
 
   scheduler?.stop();
   if (!sampler) { sampler = new SF2Sampler(ctx, font); sampler.setVolume(0.75); }
   scheduler = new Scheduler(ctx, sampler);
   scheduler.loop = true;
-  scheduler.onTimeUpdate = t => { at = t; onTime(t / made.duration); };
+  scheduler.onTimeUpdate = t => {
+    at = t;
+    onTime(t / made.duration);
+    // The notes tear the cover, one beat at a time.
+    const now = Math.floor(t * made.bpm / 60);
+    if (!still && now !== beat && art) { beat = now; drawThumb(cover, art, t); }
+  };
   at = 0;
   resume();
   return { title: recipe.title, code, bpm: made.bpm };
@@ -52,4 +65,7 @@ export function play(ctx: AudioContext, moodId: string, canvas: HTMLCanvasElemen
 
 export function pause() { scheduler?.stop(); }
 export function resume() { if (song) void scheduler?.start(song as AppState, at); }
-export function redraw(canvas: HTMLCanvasElement) { if (song) drawSongPicture(canvas, song.channels, song.duration); }
+export function redraw(canvas: HTMLCanvasElement, cover: HTMLCanvasElement) {
+  if (song) drawSongPicture(canvas, song.channels, song.duration);
+  if (art) drawThumb(cover, art, at || Infinity);
+}
