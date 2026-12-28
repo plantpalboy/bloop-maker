@@ -5,6 +5,7 @@
 // anything it does not recognise.
 
 import type { GenConfig } from '../generator/MelodyGenerator';
+import { MAX_WRECK } from '../generator/accidents';
 import { SCALES } from '../generator/MelodyGenerator';
 import { CHANNELS, type ChannelId } from '../types';
 
@@ -31,7 +32,7 @@ export function encodeRecipe(r: Recipe): string {
   const json = JSON.stringify({
     t: r.title, v: r.vibe, s: c.seed, m: c.mode, k: c.key, o: c.octave, b: c.bars, p: c.bpm,
     c: c.scaleType, d: c.generateNoise === false ? 0 : 1, q: c.sparseness, a: c.arpStyle, n: c.take,
-    h: c.motifSeed,
+    h: c.motifSeed, w: c.wreck, u: c.dropBeat ? 1 : undefined,
     cs: compact(c.channelSparseness, () => false),
     cy: compact(c.channelStyles, v => v === 'auto'),
     x: compact(c.extraChannelRoles, () => false),
@@ -92,6 +93,8 @@ export function decodeRecipe(text: string): Recipe | null {
       sparseness: number(raw.q, 0, 1) ?? 0.4,
       arpStyle: word(raw.a) ?? 'auto',
       take: whole(raw.n, 0, 1e6) || undefined,
+      wreck: whole(raw.w, 0, MAX_WRECK) || undefined,
+      dropBeat: raw.u === 1 || undefined,
       motifSeed: hook.length ? hook : undefined,
       channelSparseness: pickFields(raw.cs, CHANNELS, v => number(v, 0, 1)),
       channelStyles: { wave: 'auto', pulse3: 'auto', ...styles },

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Scheduler } from '../src/engine/Scheduler';
 import { generate, type GenConfig } from '../src/generator/MelodyGenerator';
+import { writtenBars } from '../src/generator/accidents';
 import { JINGLES, makeJingle } from '../src/generator/jingles';
 import { decodeRecipe, encodeRecipe, type Recipe } from '../src/share/recipe';
 import { crc32, makeZip } from '../src/share/zip';
@@ -153,5 +154,39 @@ describe('song shelf', () => {
 
   it('survives a broken save', () => {
     for (const junk of ['{', '5', '[null,{"code":1}]']) expect(new Shelf(memory(junk)).list()).toEqual([]);
+  });
+});
+
+describe('mistakes on purpose', () => {
+  const clean = generate(config);
+
+  it('wrecks a song the same way every time, and worse each level', () => {
+    const one = generate({ ...config, wreck: 1 }), again = generate({ ...config, wreck: 1 }), three = generate({ ...config, wreck: 3 });
+    expect(again.channels).toEqual(one.channels);
+    expect(one.channels).not.toEqual(clean.channels);
+    expect(one.duration).toBe(clean.duration);
+    const untouched = (r: typeof one) => r.channels.pulse1.filter(n => clean.channels.pulse1.some(m => m.time === n.time && m.midi === n.midi)).length;
+    expect(untouched(three)).toBeLessThan(untouched(one));
+    for (const id of CHANNELS) for (const n of three.channels[id]) {
+      expect(n.time).toBeGreaterThanOrEqual(0);
+      expect(n.time).toBeLessThan(three.duration);
+      expect(n.duration).toBeGreaterThan(0);
+    }
+  });
+
+  it('drops one beat in every fourth bar', () => {
+    const dropped = generate({ ...config, dropBeat: true });
+    expect(dropped.duration).toBeCloseTo(clean.duration * 15 / 16, 6);
+    for (const id of CHANNELS) for (const n of dropped.channels[id]) expect(n.time).toBeLessThan(dropped.duration);
+    expect(writtenBars(dropped.duration, dropped.bpm, true)).toBe(config.bars);
+    expect(writtenBars(clean.duration, clean.bpm, false)).toBe(config.bars);
+  });
+
+  it('travels inside a song code', () => {
+    const broken = { ...config, arpStyle: 'auto', channelStyles: { wave: 'auto', pulse3: 'auto' }, wreck: 2, dropBeat: true };
+    const back = decodeRecipe(encodeRecipe({ config: broken, title: 'Broken' }))!;
+    expect(back.config.wreck).toBe(2);
+    expect(back.config.dropBeat).toBe(true);
+    expect(generate(back.config).channels).toEqual(generate(broken).channels);
   });
 });

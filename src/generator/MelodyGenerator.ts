@@ -1,3 +1,4 @@
+import { dropBeats, MAX_WRECK, wreck } from './accidents';
 import type { NoteEvent, ChannelId } from '../types';
 
 export type GenMode = 'ambient' | 'mid' | 'battle' | 'jazzy' | 'funky' | 'silly' | 'weird';
@@ -22,6 +23,8 @@ export interface GenConfig {
   extraChannelRoles?: { extra1?: string; extra2?: string; extra3?: string };
   seed?: number; // pass original seed to reproduce the same song structure
   take?: number; // same seed + a different take = same chords and hook, freshly played notes
+  wreck?: number; // 1 to 3: mistakes on purpose, see accidents.ts
+  dropBeat?: boolean; // every fourth bar is one beat short
   fixedBpm?: number; // exact tempo, skipping the small random drift (for adding to an existing song)
 }
 
@@ -2518,16 +2521,19 @@ export function generate(config: GenConfig): GenResult {
   const finalWave   = applyQualityPasses(wave,   true, false, bassOct);
   const finalPad    = applyQualityPasses(pad,    true, true,  padOct);
 
+  let channels: Record<ChannelId, NoteEvent[]> = {
+    pulse1: normalizeVel(applyRepeatDecay(finalPulse1)),
+    pulse2: normalizeVel(finalPulse2),
+    wave:   normalizeVel(finalWave),
+    noise:  normalizeVel(noise),
+    pulse3: normalizeVel(finalPulse3),
+    pad:    normalizeVel(finalPad),
+    extra1: normalizeVel(extra1), extra2: normalizeVel(extra2), extra3: normalizeVel(extra3),
+  };
+  let duration = config.bars * barDur;
+  if (config.wreck) channels = wreck(channels, Math.min(MAX_WRECK, config.wreck), seed, bpm, duration);
+  if (config.dropBeat) ({ parts: channels, duration } = dropBeats(channels, bpm, duration));
   return {
-    channels: {
-      pulse1: normalizeVel(applyRepeatDecay(finalPulse1)),
-      pulse2: normalizeVel(finalPulse2),
-      wave:   normalizeVel(finalWave),
-      noise:  normalizeVel(noise),
-      pulse3: normalizeVel(finalPulse3),
-      pad:    normalizeVel(finalPad),
-      extra1: normalizeVel(extra1), extra2: normalizeVel(extra2), extra3: normalizeVel(extra3),
-    },
-    duration: config.bars * barDur, bpm, seed, motifIntervals, metricMod: metricModActive, scaleType,
+    channels, duration, bpm, seed, motifIntervals, metricMod: metricModActive, scaleType,
   };
 }

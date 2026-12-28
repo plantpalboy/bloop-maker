@@ -13,6 +13,7 @@ import { Scheduler } from './engine/Scheduler';
 import { generate, type GenConfig, type GenMode, type ScaleType } from './generator/MelodyGenerator';
 import { scramble, type ScramblerConfig } from './generator/MIDIScrambler';
 import { coinRain, jump, woof } from './ui/fun';
+import { MAX_WRECK, writtenBars } from './generator/accidents';
 import { JINGLES, makeJingle, type JingleKind } from './generator/jingles';
 import { VolumeAutomation } from './VolumeAutomation';
 import { buildChipFont, chipPresetIndex, CHIP_FONT_NAME } from './sf2/ChipFont';
@@ -181,7 +182,7 @@ interface SongInfo {
 const NO_SONG: SongInfo = { title: '', config: null, scale: null, code: '', edited: false };
 
 type PlayMode = 'loop' | 'once' | 'endless';
-type Tweak = 'longer' | 'shorter' | 'fresh' | 'happier' | 'darker' | 'faster' | 'slower' | 'busier' | 'calmer' | 'drums';
+type Tweak = 'longer' | 'shorter' | 'fresh' | 'happier' | 'darker' | 'faster' | 'slower' | 'busier' | 'calmer' | 'drums' | 'wreck' | 'dropbeat';
 
 const SCALE_WORDS: Record<ScaleType, string> = {
   major: 'major', minor: 'minor', mixolydian: 'mixolydian', lydian: 'lydian', dorian: 'dorian',
@@ -575,17 +576,19 @@ class App {
             <button data-tweak="longer">longer</button>
             <button data-tweak="shorter">shorter</button>
             <button data-tweak="drums" id="tweak-drums">no drums</button>
+            <button data-tweak="dropbeat" id="tweak-dropbeat" title="Every fourth bar loses a beat">drop a beat</button>
+            <button data-tweak="wreck" class="chip-wreck" title="Sour notes, late hands, a stuck record. Press again for worse.">wreck it</button>
             <button id="new-sounds-btn" title="Swap every instrument (G)">new sounds</button>
-          </div>
-          <div class="overview-wrap">
-            <canvas id="overview" width="1000" height="96" role="img" aria-label="Picture of the whole song. Click to jump to a spot."></canvas>
-            <div class="playhead" id="playhead-overview" hidden></div>
           </div>
           <div class="chip-row sounds-row needs-recipe" role="group" aria-label="Game sounds that match">
             <span class="chip-lead">Game sounds that match</span>
             ${JINGLES.map(j => `<button data-jingle="${j.kind}" title="Play it">${j.label}</button>`).join('')}
             <button id="jingles-save" class="chip-save" title="Download all ${JINGLES.length} as WAV files in one zip">Save all ${JINGLES.length}</button>
             <button id="jingle-save" class="chip-save" hidden></button>
+          </div>
+          <div class="overview-wrap">
+            <canvas id="overview" width="1000" height="96" role="img" aria-label="Picture of the whole song. Click to jump to a spot."></canvas>
+            <div class="playhead" id="playhead-overview" hidden></div>
           </div>
         </section>
 
@@ -830,11 +833,11 @@ class App {
             </div>
             <div>
               <div class="pp-row">
-                <span class="pp-label" id="lbl-humanize">Humanize</span>
+                <span class="pp-label" id="lbl-humanize">Sloppiness</span>
                 <input type="range" class="range-input" id="humanize-amount" min="0" max="1" value="0.35" step="0.05" aria-labelledby="lbl-humanize" aria-valuetext="35%">
                 <span class="pp-val" id="humanize-val" aria-hidden="true">35%</span>
               </div>
-              <button class="btn-humanize" id="humanize-btn" disabled>Apply humanize</button>
+              <button class="btn-humanize" id="humanize-btn" disabled>Play it sloppier</button>
             </div>
             <div>
               <div class="pp-row">
@@ -958,6 +961,7 @@ class App {
                 <button id="layers-btn"><b>Calm, normal and danger loops</b><span>3 WAVs that line up, so a game can fade between them</span></button>
                 <button id="download-btn"><b>MIDI</b><span>The notes, for other music programs</span></button>
                 <button id="save-project-btn"><b>Project</b><span>Everything, to keep working on later</span></button>
+                <button id="pack-btn"><b>Everything</b><span>All of it in one zip, to keep or pass on</span></button>
                 <button id="info-btn" class="studio-only"><b>Session notes</b><span>Text file with seed, settings and instruments</span></button>
               </details>
             </div>
@@ -2135,6 +2139,11 @@ class App {
     if (this.demoGate('Project save')) return;
     const hasNotes = CHANNELS.some(id => this.state.channels[id].notes.length > 0);
     if (!hasNotes) { this.setStatus('err', 'Nothing to save yet!'); return; }
+    this.saveFile(this.projectFile(), `${this.fileName()}.bloop`, 'application/json');
+    this.setStatus('ok', 'Project saved. Open it again from the File menu in the Studio.');
+  }
+
+  private projectFile(): Uint8Array {
     const project: BloopProject = {
       version: 1,
       bpm: this.state.bpm,
@@ -2153,8 +2162,7 @@ class App {
       project.channelPans![id]    = this.channelPanValues[id];
       project.channelFonts![id]   = this.loadedSF2s[this.channelSF2Idx[id] ?? 0]?.name ?? CHIP_FONT_NAME;
     }
-    this.saveFile(new TextEncoder().encode(JSON.stringify(project)), `${this.fileName()}.bloop`, 'application/json');
-    this.setStatus('ok', 'Project saved. Open it again from the File menu.');
+    return new TextEncoder().encode(JSON.stringify(project));
   }
 
   private async loadProject(file: File) {
@@ -2701,7 +2709,7 @@ class App {
     if (!this.song.config) return;
     this.pushHistory();
     const beatDur = 60 / this.state.bpm;
-    const bars = Math.max(1, Math.ceil(this.state.duration / (beatDur * 4) - 0.01));
+    const bars = writtenBars(this.state.duration, this.state.bpm, !!this.song.config.dropBeat);
     const chSparse = this.channelSparseValues[id] ?? 0;
     // Force all other channels maximally sparse so only the target channel generates.
     // Pass the original seed so chord progressions, motif shape, and arrangement
@@ -2744,7 +2752,7 @@ class App {
       });
     }
     this.updateAllCanvases();
-    this.setStatus('ok', `Humanized! Amount: ${Math.round(amount * 100)}%`);
+    this.setStatus('ok', `Sloppier by ${Math.round(amount * 100)}%. Press again for more.`);
   }
 
   // ── Simplify channel ──────────────────────────────────────────
@@ -3670,7 +3678,7 @@ class App {
     };
   }
 
-  private async exportAudio(kind: 'once' | 'loop' | 'layers' | 'jingles' | JingleKind) {
+  private async exportAudio(kind: 'once' | 'loop' | 'layers' | 'pack' | 'jingles' | JingleKind) {
     if (this.demoGate('Saving audio')) return;
     if (!CHANNELS.some(id => this.state.channels[id].notes.length > 0)) { this.setStatus('err', 'Nothing to save yet. Pick a mood!'); return; }
     if (this.exporting) return;
@@ -3693,6 +3701,20 @@ class App {
         const audio = await renderSong({ ...base, loop: kind === 'loop', onProgress: progress });
         this.saveFile(encodeWav(audio, normalizingGain(audio)), `${name}${kind === 'loop' ? '-loop' : ''}.wav`, 'audio/wav');
         this.setStatus('ok', kind === 'loop' ? 'Loop saved. Set it to repeat in your game and it will not skip.' : 'Song saved to your downloads.');
+      } else if (kind === 'pack') {
+        const text = (t: string) => new TextEncoder().encode(t);
+        const midi = buildMIDI(this.state.channels, this.state.bpm, this.channelVolValues), project = this.projectFile();
+        const { title, code } = this.song;
+        const once = await renderSong({ ...base, onProgress: f => progress(f / 2) });
+        const loop = await renderSong({ ...base, loop: true, onProgress: f => progress(0.5 + f / 2) });
+        this.saveFile(makeZip([
+          { name: `${name}.wav`, data: encodeWav(once, normalizingGain(once)) },
+          { name: `${name}-loop.wav`, data: encodeWav(loop, normalizingGain(loop)) },
+          { name: `${name}.mid`, data: midi },
+          { name: `${name}.bloop`, data: project },
+          { name: 'READ ME.txt', data: text(`${title}\n\nThis song is yours. Use it, sell it, chop it up, burn it to a tape. No credit needed.\nIf you loaded your own soundfont, its license counts too.\n\nThe .bloop file opens in Bloop Maker, so anyone you hand this to can change it.\n${code ? `\nSong code, for sending by hand:\n${code}\n` : ''}`) },
+        ]), `${name}-everything.zip`, 'application/zip');
+        this.setStatus('ok', 'Everything is in one zip. Copy it, pass it on.');
       } else if (kind === 'layers') {
         const layers: { file: string; only: ChannelId[] }[] = [
           { file: '1-calm',   only: ['wave', 'pulse3', 'pad'] },
@@ -3835,6 +3857,7 @@ class App {
     menu.querySelectorAll('button').forEach(b => b.addEventListener('click', () => openMenu(false)));
     on('wav-loop-btn', () => void this.exportAudio('loop'));
     on('layers-btn', () => void this.exportAudio('layers'));
+    on('pack-btn', () => void this.exportAudio('pack'));
     on('save-project-btn', () => this.saveProject());
     on('info-btn', () => this.exportSessionNotes());
 
@@ -3925,11 +3948,18 @@ class App {
     } else if (kind === 'drums') {
       c.generateNoise = from.generateNoise === false;
       label = c.generateNoise ? 'with drums' : 'no drums';
+    } else if (kind === 'dropbeat') {
+      c.dropBeat = !from.dropBeat || undefined;
+      label = c.dropBeat ? 'tripping' : 'steady';
+    } else if (kind === 'wreck') {
+      c.wreck = (from.wreck ?? 0) + 1;
+      if (c.wreck > MAX_WRECK) { this.setStatus('ok', 'It cannot get more wrecked than this. Respect. Undo repairs it.'); return; }
+      label = ['wrecked', 'very wrecked', 'totally wrecked'][c.wreck - 1];
     } else {
       c.take = (from.take ?? 0) + 1;
       label = `take ${c.take + 1}`;
     }
-    const base = this.song.title.replace(/ \((happier|darker|faster|slower|busier|calmer|longer|shorter|with drums|no drums|take \d+)\)$/, '');
+    const base = this.song.title.replace(/ \((happier|darker|faster|slower|busier|calmer|longer|shorter|with drums|no drums|tripping|steady|wrecked|very wrecked|totally wrecked|take \d+)\)$/, '');
     const title = `${base.slice(0, 46)} (${label})`;
     this.makeSong(c, { title, vibe: this.song.vibe, sounds: this.song.sounds, keepPlace: true });
     this.setStatus('ok', `Same song, ${kind === 'fresh' ? 'new notes' : label}. Undo brings the old one back.`);
@@ -3952,6 +3982,7 @@ class App {
     ];
     document.getElementById('song-key')!.textContent = song.title ? `${facts.join('  ·  ')}  ·  ` : '';
     document.getElementById('song-length')!.textContent = song.title ? this.formatTime(this.state.duration) : '';
+    document.getElementById('tweak-dropbeat')!.textContent = c?.dropBeat ? 'give the beat back' : 'drop a beat';
     document.getElementById('tweak-drums')!.textContent = c?.generateNoise === false ? 'add drums' : 'no drums';
     document.body.classList.toggle('has-recipe', !!c);
     this.updateStar();
@@ -4768,7 +4799,7 @@ class App {
     }
 
     // Hide the WAV export button entirely (paid feature).
-    for (const id of ['wav-btn', 'wav-loop-btn', 'layers-btn', 'jingles-save', 'save-project-btn']) document.getElementById(id)!.style.display = 'none';
+    for (const id of ['wav-btn', 'wav-loop-btn', 'layers-btn', 'pack-btn', 'jingles-save', 'save-project-btn']) document.getElementById(id)!.style.display = 'none';
   }
 
   private formatTime(s: number): string {
@@ -4786,7 +4817,7 @@ class App {
     document.body.classList.toggle('has-song', hasNotes);
     document.getElementById('gen-btn')!.textContent = hasNotes ? 'Make another' : 'Make a song';
     (document.getElementById('save-btn') as HTMLButtonElement).disabled = !hasNotes;
-    for (const id of ['wav-loop-btn', 'layers-btn', 'jingles-save']) (document.getElementById(id) as HTMLButtonElement).disabled = this.exporting;
+    for (const id of ['wav-loop-btn', 'layers-btn', 'pack-btn', 'jingles-save']) (document.getElementById(id) as HTMLButtonElement).disabled = this.exporting;
     this.scrambleBtn.disabled = !hasNotes;
     this.playBtn.disabled    = !hasNotes;
     this.stopBtn.disabled    = !this.state.isPlaying;
