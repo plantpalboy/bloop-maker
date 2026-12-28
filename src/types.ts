@@ -97,3 +97,8 @@ export interface AppState {
 export const DEFAULT_PANS: Record<ChannelId, number> = {
   pulse1: 0, pulse2: -0.4, wave: 0, noise: 0, pulse3: 0.4, pad: 0.15, extra1: -0.2, extra2: 0.2, extra3: 0,
 };
+
+/** How loud each instrument is when its volume says 100%, so the tune stays on top. */
+export const MIX: Record<ChannelId, number> = {
+  pulse1: 1, pulse2: 0.85, wave: 0.8, noise: 1, pulse3: 0.8, pad: 0.75, extra1: 0.8, extra2: 0.8, extra3: 0.8,
+};

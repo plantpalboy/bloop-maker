@@ -6,6 +6,7 @@ import { JINGLES, makeJingle } from '../src/generator/jingles';
 import { decodeRecipe, encodeRecipe, type Recipe } from '../src/share/recipe';
 import { crc32, makeZip } from '../src/share/zip';
 import { encodeWav, normalizingGain } from '../src/midi/WavExporter';
+import { VIBES } from '../src/ui/vibes';
 import { Shelf } from '../src/ui/shelf';
 import { CHANNELS, type AppState, type NoteEvent } from '../src/types';
 
@@ -188,5 +189,34 @@ describe('mistakes on purpose', () => {
     expect(back.config.wreck).toBe(2);
     expect(back.config.dropBeat).toBe(true);
     expect(generate(back.config).channels).toEqual(generate(broken).channels);
+  });
+});
+
+describe('song rules', () => {
+  const songs = VIBES.flatMap(v => [11, 222, 3333].map((seed, i) => ({ vibe: v.id, key: i * 5, song: generate({
+    mode: v.mode, key: i * 5, octave: 4, bars: 32, bpm: v.bpm, scaleType: v.scales[0], generateNoise: v.drums, sparseness: v.sparseness, arpStyle: 'auto', seed,
+  }) })));
+
+  it('ends every song on its home note', () => {
+    for (const { song, key } of songs) {
+      expect(song.channels.pulse1.at(-1)!.midi % 12).toBe(key);
+      expect(song.channels.wave.at(-1)!.midi % 12).toBe(key);
+    }
+  });
+
+  it('keeps the band a safe distance from the tune, except when it should be spooky', () => {
+    for (const { song, vibe } of songs) {
+      if (vibe === 'spooky') continue;
+      const band = [...song.channels.pulse2, ...song.channels.wave, ...song.channels.pulse3, ...song.channels.pad];
+      const sour = song.channels.pulse1.filter(l => band.some(b => b.time <= l.time + 0.01 && b.time + b.duration > l.time + 0.03 && [1, 11].includes(Math.abs(b.midi - l.midi) % 12)));
+      expect(sour.length / song.channels.pulse1.length).toBeLessThan(0.02);
+    }
+  });
+
+  it('keeps every note inside the song', () => {
+    for (const { song } of songs) for (const id of CHANNELS) for (const n of song.channels[id]) {
+      expect(n.time).toBeGreaterThanOrEqual(0);
+      expect(n.time + n.duration).toBeLessThanOrEqual(song.duration + 1e-6);
+    }
   });
 });

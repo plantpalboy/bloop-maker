@@ -1,5 +1,5 @@
 import type { SF2ParsedData, ResolvedZone, ChannelId } from '../types';
-import { CHANNELS, DEFAULT_PANS } from '../types';
+import { CHANNELS, DEFAULT_PANS, MIX } from '../types';
 
 const GEN_KEY_RANGE           = 43;
 const GEN_VEL_RANGE           = 44;
@@ -47,10 +47,10 @@ export class SF2Sampler {
 
     this.compressor = ctx.createDynamicsCompressor();
     this.compressor.threshold.value = -14;
-    this.compressor.knee.value      = 6;
+    this.compressor.knee.value      = 8;
     this.compressor.ratio.value     = 3;
-    this.compressor.attack.value    = 0.003;
-    this.compressor.release.value   = 0.15;
+    this.compressor.attack.value    = 0.01;
+    this.compressor.release.value   = 0.2;
     this.compressor.connect(ctx.destination);
 
     this.analyser = ctx.createAnalyser();
@@ -73,7 +73,7 @@ export class SF2Sampler {
     this.channelPans = new Map();
     for (const id of CHANNELS) {
       const g = ctx.createGain();
-      g.gain.value = 1.0;
+      g.gain.value = MIX[id];
       const pan = ctx.createStereoPanner();
       pan.pan.value = DEFAULT_PANS[id];
       g.connect(pan);
@@ -111,7 +111,7 @@ export class SF2Sampler {
 
   setChannelVolume(id: ChannelId, v: number): void {
     const g = this.channelGains.get(id);
-    if (g) g.gain.value = Math.max(0, Math.min(1, v));
+    if (g) g.gain.value = Math.max(0, Math.min(1, v)) * MIX[id];
   }
 
   /** Draw a volume curve ahead of time (for WAV export). */
@@ -119,7 +119,7 @@ export class SF2Sampler {
     const g = this.channelGains.get(id);
     if (!g) return;
     for (let t = Math.max(0, Math.ceil(-offset / 0.05) * 0.05); t <= duration; t += 0.05) {
-      g.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, volumeAt(t))), offset + t);
+      g.gain.linearRampToValueAtTime(Math.max(0, Math.min(1, volumeAt(t))) * MIX[id], offset + t);
     }
   }
 

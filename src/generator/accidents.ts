@@ -18,7 +18,10 @@ function dice(seed: number) {
 export function wreck(parts: Parts, level: number, seed: number, bpm: number, duration: number): Parts {
   const roll = dice(seed);
   const beat = 60 / bpm, bar = beat * 4;
-  const clamp = (n: NoteEvent): NoteEvent => ({ ...n, time: Math.max(0, Math.min(duration - 0.02, n.time)), midi: Math.max(0, Math.min(127, n.midi)) });
+  const clamp = (n: NoteEvent): NoteEvent => {
+    const time = Math.max(0, Math.min(duration - 0.02, n.time));
+    return { ...n, time, duration: Math.min(n.duration, duration - time), midi: Math.max(0, Math.min(127, n.midi)) };
+  };
 
   // Bars where the record sticks: the first half beat plays over and over.
   const bars = Math.floor(duration / bar);
@@ -57,7 +60,7 @@ export function dropBeats(parts: Parts, bpm: number, duration: number): { parts:
   for (const id of CHANNELS) {
     out[id] = (parts[id] ?? []).filter(n => (n.time + 1e-6) % lap < kept - 1e-6).map(n => {
       const time = squeeze(n.time);
-      return { ...n, time, duration: Math.max(0.03, squeeze(n.time + n.duration) - time) };
+      return { ...n, time, duration: Math.max(0.01, squeeze(Math.min(duration, n.time + n.duration)) - time) };
     });
   }
   return { parts: out, duration: squeeze(duration) };
