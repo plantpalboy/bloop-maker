@@ -1,7 +1,7 @@
 import { SF2Sampler } from '../sf2/SF2Sampler';
 import { Scheduler } from '../engine/Scheduler';
 import type { AppState, SF2ParsedData, ChannelId } from '../types';
-import { CHANNELS } from '../types';
+import { CHANNELS, DEFAULT_PANS } from '../types';
 
 const SAMPLE_RATE = 44100;
 const TAIL_S = 2.5;
@@ -46,7 +46,7 @@ export async function renderSong(o: RenderOptions): Promise<Rendered> {
     sampler.setChannelSF2(id, o.channelSF2Idx?.[id] ?? 0);
     const volume = o.channelVolumes[id] ?? 1;
     sampler.setChannelVolume(id, volume);
-    sampler.setChannelPan(id, o.channelPans[id] ?? 0);
+    sampler.setChannelPan(id, o.channelPans[id] ?? DEFAULT_PANS[id]);
     const curve = o.automation?.(id);
     if (curve) for (const from of passStarts) sampler.automateChannelVolume(id, t => volume * curve(t), state.duration, from);
   }

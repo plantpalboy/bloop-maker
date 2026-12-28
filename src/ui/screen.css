@@ -211,6 +211,15 @@ body.dark .player, body.dark .save-menu, body.dark .win-dropdown, body.dark .win
 .share-line { display: flex; gap: 8px; margin: 6px 0 14px; }
 .share-line input { flex: 1; min-width: 0; }
 
+/* In the Studio the moods shrink to one row, so the instruments sit near the top. */
+.roll-nav b { min-width: 96px; text-align: center; }
+@media (min-width: 941px) {
+  .has-song.view-studio .vibe-grid { grid-template-columns: repeat(12, 1fr); gap: 6px; }
+  .has-song.view-studio .vibe { padding: 7px 2px 6px; border-radius: 10px; }
+  .has-song.view-studio .vibe .px-icon { width: 26px; height: 26px; }
+  .has-song.view-studio .vibe-text b { font: 700 12px/1.1 'Nunito Variable', 'Segoe UI', sans-serif; }
+}
+
 /* ── Smaller screens ─────────────────────────────────────── */
 @media (max-width: 940px) {
   .vibe-grid { grid-template-columns: repeat(4, 1fr); }

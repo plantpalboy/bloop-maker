@@ -1,5 +1,5 @@
 import type { SF2ParsedData, ResolvedZone, ChannelId } from '../types';
-import { CHANNELS } from '../types';
+import { CHANNELS, DEFAULT_PANS } from '../types';
 
 const GEN_KEY_RANGE           = 43;
 const GEN_VEL_RANGE           = 44;
@@ -46,9 +46,9 @@ export class SF2Sampler {
     this.ctx = ctx;
 
     this.compressor = ctx.createDynamicsCompressor();
-    this.compressor.threshold.value = -18;
+    this.compressor.threshold.value = -14;
     this.compressor.knee.value      = 6;
-    this.compressor.ratio.value     = 8;
+    this.compressor.ratio.value     = 3;
     this.compressor.attack.value    = 0.003;
     this.compressor.release.value   = 0.15;
     this.compressor.connect(ctx.destination);
@@ -75,7 +75,7 @@ export class SF2Sampler {
       const g = ctx.createGain();
       g.gain.value = 1.0;
       const pan = ctx.createStereoPanner();
-      pan.pan.value = 0;
+      pan.pan.value = DEFAULT_PANS[id];
       g.connect(pan);
       pan.connect(this.masterGain);
       this.channelGains.set(id, g);

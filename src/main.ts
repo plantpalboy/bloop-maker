@@ -3,7 +3,7 @@ import '@fontsource-variable/nunito/wght.css';
 import './styles.css';
 import './ui/screen.css';
 import type { AppState, ChannelId, NoteEvent } from './types';
-import { CHANNELS, CHANNEL_META } from './types';
+import { CHANNELS, DEFAULT_PANS, CHANNEL_META } from './types';
 import { parseSF2 } from './sf2/SF2Parser';
 import { SF2Sampler } from './sf2/SF2Sampler';
 import { processMIDI } from './midi/MIDIProcessor';
@@ -398,7 +398,7 @@ class App {
 
   constructor(rootEl: HTMLElement) {
     this.root = rootEl;
-    for (const id of CHANNELS) { this.channelPanValues[id] = 0; this.channelVolValues[id] = 1; }
+    for (const id of CHANNELS) { this.channelPanValues[id] = DEFAULT_PANS[id]; this.channelVolValues[id] = 1; }
     this.state.sf2 = this.loadedSF2s[0].sf2;
     this.render();
     this.bindEvents();
@@ -589,6 +589,15 @@ class App {
           <div class="overview-wrap">
             <canvas id="overview" width="1000" height="96" role="img" aria-label="Picture of the whole song. Click to jump to a spot."></canvas>
             <div class="playhead" id="playhead-overview" hidden></div>
+          </div>
+        </section>
+
+        <!-- Instruments -->
+        <section class="card needs-song studio-only" aria-labelledby="ct-channels-lbl">
+          <div class="card-title ct-channels" id="ct-channels-lbl">Instruments</div>
+          <div class="channels-list" id="channels-list">
+            ${this.visibleChannelIds().map(id => this.renderChannelRow(id)).join('')}
+            ${IS_DEMO ? '<div class="fine-print">Demo: 4 instruments. The full version adds sparkle, pad and 3 extra instruments.</div>' : this.renderAddChannel()}
           </div>
         </section>
 
@@ -793,15 +802,6 @@ class App {
                 </div>
               </div>
             </div>
-          </div>
-        </section>
-
-        <!-- Instruments -->
-        <section class="card needs-song studio-only" aria-labelledby="ct-channels-lbl">
-          <div class="card-title ct-channels" id="ct-channels-lbl">Instruments</div>
-          <div class="channels-list" id="channels-list">
-            ${this.visibleChannelIds().map(id => this.renderChannelRow(id)).join('')}
-            ${IS_DEMO ? '<div class="fine-print">Demo: 4 instruments. The full version adds sparkle, pad and 3 extra instruments.</div>' : this.renderAddChannel()}
           </div>
         </section>
 
@@ -1069,6 +1069,13 @@ class App {
           </span>
           ${extra ? `<button class="btn-remove-ch" id="remove-ch-${id}" title="Remove this instrument">Remove</button>` : ''}
         </div>
+        <div class="ch-btns roll-nav" id="roll-nav-${id}" hidden>
+          <button class="btn-sm" id="roll-prev-${id}" aria-label="Earlier bars">&#9668;</button>
+          <b id="roll-bars-${id}"></b>
+          <button class="btn-sm" id="roll-next-${id}" aria-label="Later bars">&#9658;</button>
+          <button class="btn-sm" id="roll-all-${id}">Whole song</button>
+          <span class="fine-print">Click to add a note, drag to make it longer, click a note to remove it.</span>
+        </div>
         <details class="ch-more studio-only"><summary>More tools</summary>
         <div class="ch-btns">
           <span class="ch-step-ctrl" title="Left or right speaker">
@@ -1092,6 +1099,7 @@ class App {
           <button class="btn-sm" id="tr-up-${id}" title="One semitone higher">+1</button>
           <button class="btn-sm" id="clear-${id}" title="Remove every note">Clear</button>
           <button class="btn-export-ch" id="export-ch-${id}" disabled title="Save only this instrument as MIDI">Save MIDI</button>
+          <button class="btn-sm" id="export-wav-${id}" title="Save only this instrument as sound">Save WAV</button>
           <span class="ch-grp-lbl">Next song</span>
           <label class="ch-sparse-wrap" title="How often this instrument rests. All the way right leaves it out.">Rests
             <input type="range" class="ch-sparse" id="sparse-${id}" min="0" max="1" value="${this.channelSparseValues[id] ?? 0}" step="0.05" aria-valuetext="${Math.round((this.channelSparseValues[id] ?? 0) * 100)}%">
@@ -1879,6 +1887,10 @@ class App {
       this.exportChBtns[id]?.addEventListener('click', () => this.exportChannel(id));
       this.editBtns[id]?.addEventListener('click',     () => this.toggleChannelEdit(id));
       this.attachScrubHandler(id);
+      document.getElementById(`roll-prev-${id}`)?.addEventListener('click', () => this.turnPage(id, -1));
+      document.getElementById(`roll-next-${id}`)?.addEventListener('click', () => this.turnPage(id, 1));
+      document.getElementById(`roll-all-${id}`)?.addEventListener('click', () => { this.pianoRollZoom.delete(id); this.drawPianoRoll(id); });
+      document.getElementById(`export-wav-${id}`)?.addEventListener('click', () => void this.exportAudio('part', id));
       const lockBtn = document.getElementById(`lock-${id}`) as HTMLButtonElement;
       lockBtn?.addEventListener('click', () => {
         this.channelLocked[id] = !this.channelLocked[id];
@@ -3004,6 +3016,7 @@ class App {
     const btn    = this.editBtns[id];
     if (this.editingChannels.has(id)) {
       this.editingChannels.delete(id);
+      document.getElementById(`roll-nav-${id}`)!.hidden = true;
       canvas.classList.remove('editing');
       btn.classList.remove('active');
       canvas.style.cursor = 'ew-resize';
@@ -3012,6 +3025,8 @@ class App {
       this.pianoRollZoom.delete(id);
     } else {
       this.editingChannels.add(id);
+      document.getElementById(`roll-nav-${id}`)!.hidden = false;
+      this.turnPage(id, 0);
       canvas.classList.add('editing');
       btn.classList.add('active');
       canvas.style.cursor = 'crosshair';
@@ -3041,6 +3056,24 @@ class App {
       canvas.addEventListener('wheel', wheelHandler, { passive: false });
     }
     this.drawPianoRoll(id);
+  }
+
+  /** Four bars at a time is a comfortable size for editing. */
+  private turnPage(id: ChannelId, by: number) {
+    const page = this.pageLength(), last = Math.max(0, Math.ceil(this.state.duration / page - 0.01) - 1);
+    const from = by === 0 ? this.currentTime : this.pianoRollZoom.get(id)?.start ?? 0;
+    const at = Math.max(0, Math.min(last, Math.floor(from / page + 0.01) + by));
+    this.pianoRollZoom.set(id, { start: at * page, end: (at + 1) * page });
+    this.drawPianoRoll(id);
+  }
+
+  private pageLength(): number { return (60 / (this.state.bpm || 120)) * (this.song.config?.dropBeat ? 15 : 16); }
+
+  private showPage(id: ChannelId, start: number, end: number) {
+    const label = document.getElementById(`roll-bars-${id}`);
+    if (!label) return;
+    const bar = this.pageLength() / 4;
+    label.textContent = `Bars ${Math.floor(start / bar + 0.05) + 1} to ${Math.max(1, Math.ceil(end / bar - 0.05))}`;
   }
 
   private handleCanvasMouseDown(id: ChannelId, e: MouseEvent) {
@@ -3099,7 +3132,7 @@ class App {
 
     // Click empty space → start drag to create note
     const clickTime = viewStart + xNorm * viewSpan;
-    const noteTime  = Math.max(0, Math.round(clickTime / snapUnit) * snapUnit);
+    const noteTime  = Math.max(0, Math.floor(clickTime / snapUnit + 0.001) * snapUnit);
     const clickMidi = Math.min(hi, Math.floor(lo + (1 - yNorm) * (hi - lo + 1)));
     if (clickMidi < 0 || clickMidi > 127) return;
 
@@ -3120,7 +3153,7 @@ class App {
       const xN2   = (me.clientX - r.left) / r.width;
       const dragTime = Math.max(0, viewStart + xN2 * viewSpan);
       const rawDur   = dragTime - noteTime;
-      newNote.duration = Math.max(snapUnit, Math.round(rawDur / snapUnit) * snapUnit);
+      newNote.duration = Math.max(snapUnit, Math.ceil(rawDur / snapUnit) * snapUnit);
       this.drawPianoRoll(id);
     };
     const onUp = () => {
@@ -3678,7 +3711,7 @@ class App {
     };
   }
 
-  private async exportAudio(kind: 'once' | 'loop' | 'layers' | 'pack' | 'jingles' | JingleKind) {
+  private async exportAudio(kind: 'once' | 'loop' | 'layers' | 'pack' | 'part' | 'jingles' | JingleKind, part?: ChannelId) {
     if (this.demoGate('Saving audio')) return;
     if (!CHANNELS.some(id => this.state.channels[id].notes.length > 0)) { this.setStatus('err', 'Nothing to save yet. Pick a mood!'); return; }
     if (this.exporting) return;
@@ -3701,6 +3734,12 @@ class App {
         const audio = await renderSong({ ...base, loop: kind === 'loop', onProgress: progress });
         this.saveFile(encodeWav(audio, normalizingGain(audio)), `${name}${kind === 'loop' ? '-loop' : ''}.wav`, 'audio/wav');
         this.setStatus('ok', kind === 'loop' ? 'Loop saved. Set it to repeat in your game and it will not skip.' : 'Song saved to your downloads.');
+      } else if (kind === 'part') {
+        const { label } = CHANNEL_META[part!];
+        if (!base.state.channels[part!].notes.length) { this.setStatus('err', `${label} has no notes in this song.`); return; }
+        const audio = await renderSong({ ...base, only: [part!], onProgress: progress });
+        this.saveFile(encodeWav(audio, normalizingGain(audio)), `${name}-${label.toLowerCase()}.wav`, 'audio/wav');
+        this.setStatus('ok', `${label} saved on its own.`);
       } else if (kind === 'pack') {
         const text = (t: string) => new TextEncoder().encode(t);
         const midi = buildMIDI(this.state.channels, this.state.bpm, this.channelVolValues), project = this.projectFile();
@@ -4485,6 +4524,7 @@ class App {
     const viewStart = zoom ? zoom.start : 0;
     const viewEnd   = zoom ? zoom.end   : duration;
     const viewSpan  = viewEnd - viewStart;
+    if (isEditing) this.showPage(id, viewStart, viewEnd);
 
     const timeToX = (t: number) => ((t - viewStart) / viewSpan) * W;
 
