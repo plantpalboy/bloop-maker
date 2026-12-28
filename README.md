@@ -19,9 +19,9 @@ Also:
 - **Game sounds that match the song:** coin, level up, secret, checkpoint, ouch and game over, in the same key.
 - **Calm, normal and danger loops** of the same song, all the same length, so a game can fade between them.
 - **A tape cover for every song,** drawn by its own notes.
-- **Everything in one zip:** song, loops, MIDI, cover and project, to keep or pass on.
+- **Song pack in one zip:** song, loop, MIDI, cover and project, to keep or pass on.
 - **Song shelf:** your songs stay in your browser, and the last one is waiting when you come back.
-- **Share a song as a link.** The link holds the recipe, so nothing is uploaded.
+- **Share a song as a link.** Links and the shelf keep the song recipe. Save a Project file to keep hand edits.
 - **Chip sounds are built in.** You can still load your own `.sf2` soundfonts.
 
 ## Simple and Studio

@@ -967,7 +967,7 @@ class App {
                 <button id="layers-btn"><b>Calm, normal and danger loops</b><span>3 WAVs that line up, so a game can fade between them</span></button>
                 <button id="download-btn"><b>MIDI</b><span>The notes, for other music programs</span></button>
                 <button id="save-project-btn"><b>Project</b><span>Everything, to keep working on later</span></button>
-                <button id="pack-btn"><b>Everything</b><span>All of it in one zip, to keep or pass on</span></button>
+                <button id="pack-btn"><b>Song pack</b><span>Song, loop, MIDI, cover and project in one zip</span></button>
                 <button id="info-btn" class="studio-only"><b>Session notes</b><span>Text file with seed, settings and instruments</span></button>
               </details>
             </div>
@@ -1249,7 +1249,10 @@ class App {
   private bindEvents() {
     // Keyboard shortcuts
     document.addEventListener('keydown', e => {
-      const tag = (e.target as HTMLElement).tagName;
+      if (e.defaultPrevented) return;
+      const target = e.target as HTMLElement;
+      if (target.isContentEditable || (e.code === 'Space' && target.closest('button,input,summary,a[href],[role="button"]'))) return;
+      const tag = target.tagName;
       if (tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (tag === 'INPUT' && !['range', 'checkbox'].includes((e.target as HTMLInputElement).type)) return;
       if (document.querySelector('.modal-overlay.open')) return;
@@ -3778,7 +3781,7 @@ class App {
           { name: `${name}.bloop`, data: project },
           { name: 'READ ME.txt', data: text(`${title}\n\nThis song is yours. Use it, sell it, chop it up, burn it to a tape. No credit needed.\nIf you loaded your own soundfont, its license counts too.\n\nThe .bloop file opens in Bloop Maker, so anyone you hand this to can change it.\n${code ? `\nSong code, for sending by hand:\n${code}\n` : ''}`) },
         ]), `${name}-everything.zip`, 'application/zip');
-        this.setStatus('ok', 'Everything is in one zip. Copy it, pass it on.');
+        this.setStatus('ok', 'Song pack saved. Game sounds and layered loops download separately.');
       } else if (kind === 'layers') {
         const layers: { file: string; only: ChannelId[] }[] = [
           { file: '1-calm',   only: ['wave', 'pulse3', 'pad'] },
@@ -3803,8 +3806,9 @@ class App {
         this.setStatus('ok', `${label} sound saved to your downloads.`);
       } else {
         const files = [];
-        for (const j of JINGLES) {
-          const audio = await renderSong({ ...base, state: this.jingleState(j.kind), swing: 0, automation: undefined });
+        const sounds = JINGLES.map(j => ({ file: j.file, state: this.jingleState(j.kind) }));
+        for (const j of sounds) {
+          const audio = await renderSong({ ...base, state: j.state, swing: 0, automation: undefined });
           files.push({ name: `${j.file}.wav`, data: encodeWav(audio, normalizingGain(audio)) });
           progress(files.length / JINGLES.length);
         }
@@ -4042,6 +4046,7 @@ class App {
   }
 
   private setSong(song: SongInfo) {
+    document.getElementById('jingle-save')!.hidden = true;
     this.song = song;
     this.keepBeat();
     const title = document.getElementById('song-title') as HTMLInputElement;
