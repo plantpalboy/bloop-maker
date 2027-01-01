@@ -79,3 +79,5 @@ Written in TypeScript with the Web Audio API. The app sends nothing anywhere and
 ## License
 
 MIT. The bundled fonts, Fredoka One and Nunito, are under the SIL Open Font License (see `public/licenses/`).
+
+<p align="center"><a href="https://github.com/sponsors/plantpalboy"><img src="https://img.shields.io/badge/Sponsor%20me-GitHub%20Sponsors-ea4aaa?style=for-the-badge&logo=github&logoColor=white" alt="Sponsor me on GitHub"></a></p>
