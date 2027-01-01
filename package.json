@@ -5,7 +5,7 @@
   "description": "Bloop Maker — procedural video game music composer. No AI, runs offline.",
   "author": {
     "name": "SNCKPCK",
-    "email": "contact@snckpck.com"
+    "email": "plantpalboy@gmail.com"
   },
   "main": "electron/main.cjs",
   "scripts": {

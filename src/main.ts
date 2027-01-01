@@ -1233,7 +1233,7 @@ class App {
               </div>
             </div>
             <h3>Say hi</h3>
-            <p>got a question, a bug, an idea, or just want to send a bloop? email <a href="mailto:contact@snckpck.com">contact@snckpck.com</a>.</p>
+            <p>got a question, a bug, an idea, or just want to send a bloop? email <a href="mailto:plantpalboy@gmail.com">plantpalboy@gmail.com</a>.</p>
             <p style="margin-top:16px;color:var(--txt-dis);font-size:10px;text-align:center">Bloop Maker is made by SNCKPCK · <a href="https://bloopmaker.net" target="_blank" rel="noopener">bloopmaker.net</a></p>
           </div>
           <div class="modal-footer">
