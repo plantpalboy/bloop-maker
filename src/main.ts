@@ -406,7 +406,7 @@ class App {
     this.bindFriendlyControls();
     this.populateInstrumentSelectors(true);
     this.updateSF2List();
-    this.setView(localStorage.getItem('bloopView') === 'studio' ? 'studio' : 'simple', false);
+    this.setView(new URLSearchParams(location.search).get('studio') === '1' || localStorage.getItem('bloopView') === 'studio' ? 'studio' : 'simple', false);
     this.setPlayMode('loop');
     this.renderShelf();
     this.updateTransportButtons();
